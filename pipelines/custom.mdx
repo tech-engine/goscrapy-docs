@@ -8,57 +8,66 @@ description: "How to build your own custom pipeline"
 GoScrapy provides a built-in command to scaffold a custom pipeline:
 
 ```bash Terminal
-goscrapy pipeline my_validator
+goscrapy pipeline validator
 ```
 
-This creates `pipelines/my_validator.go` with all three required methods stubbed out, ready for your logic.
+This creates `pipelines/validator.go` with all three required methods stubbed out, ready for your logic. The type is named after the pipeline, and its constructor too, e.g. `NewValidator`, so a project can have several.
 
 ## Generated Template
 
 The scaffolded pipeline looks like this:
 
-```go pipelines/my_validator.go expandable
+```go pipelines/validator.go expandable
 package pipelines
 
 import (
     "context"
+
     "github.com/tech-engine/goscrapy/pkg/core"
     "github.com/tech-engine/goscrapy/pkg/engine"
 )
 
-type MyValidator[OUT any] struct {
+type validator[OUT any] struct {
     // add your custom fields here
 }
 
-func New[OUT any](args ...string) *MyValidator[OUT] {
-    return &MyValidator[OUT]{}
+func NewValidator[OUT any](args ...string) *validator[OUT] {
+    // your custom initialization code goes here
+    return &validator[OUT]{}
 }
 
-func (p *MyValidator[OUT]) Open(ctx context.Context) error {
+// Open runs when we start the corespider engine.
+func (p *validator[OUT]) Open(ctx context.Context) error {
     return nil
 }
 
-func (p *MyValidator[OUT]) Close() {
+// Close runs just before the corespider engine exits.
+func (p *validator[OUT]) Close() {
 }
 
-func (p *MyValidator[OUT]) ProcessItem(item engine.IPipelineItem, original core.IOutput[OUT]) error {
-    // original.Record()      - access the yielded Record
-    // original.RecordKeys()  - access Record field names as a slice
-    // original.RecordFlat()  - access Record values as []any
-    // original.Job()         - access the Job
+func (p *validator[OUT]) ProcessItem(item engine.IPipelineItem, original core.IOutput[OUT]) error {
+    // original is the output yield from spider
+    // original.Job()        - access Job
+    // original.Record()     - access Record
+    // original.RecordKeys() - access Record keys in a slice
+    // original.RecordFlat() - access Record in []any format
     return nil
 }
 ```
 
 ## Dropping Items
 
-Return `engine.ErrDropItem` from `ProcessItem` to silently drop an item. It will not be passed to subsequent pipelines.
+Return `engine.ErrDropItem` from `ProcessItem` to drop an item. It will not be passed to subsequent pipelines, and `ItemDropped` is emitted.
 
-```go pipelines/my_validator.go
-func (p *MyValidator[OUT]) ProcessItem(item engine.IPipelineItem, out core.IOutput[*Record]) error {
-    record := out.Record()
-    if record.Title == "" {
-        return engine.ErrDropItem
+The `pipelines` package can't import your `Record`, as your spider's package imports it, so read the fields by their `csv` tag:
+
+```go pipelines/validator.go
+func (p *validator[OUT]) ProcessItem(item engine.IPipelineItem, original core.IOutput[OUT]) error {
+    values := original.RecordFlat()
+    for i, key := range original.RecordKeys() {
+        if key == "title" && values[i] == "" {
+            return engine.ErrDropItem
+        }
     }
     return nil
 }
@@ -70,8 +79,8 @@ Add it to `settings.go`. Pipelines run in order, so place validation pipelines *
 
 ```go settings.go
 var PIPELINES = []engine.IPipeline[*Record]{
-    pipelines.New[*Record](), // validation first
-    export2CSV,               // export only valid items
+    pipelines.NewValidator[*Record](), // validation first
+    export2CSV,                        // export only valid items
 }
 ```
 

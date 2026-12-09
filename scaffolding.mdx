@@ -25,7 +25,7 @@ When you run `goscrapy startproject <project_name>`, GoScrapy generates a struct
 
 ### `main.go`
 
-The entry point. Initializes the spider, creates a context, calls `StartRequests()`, and waits for the engine to complete.
+The entry point. Creates a context, initializes the spider and waits for it. The spider's `Open` method seeds the first request, and `Wait(true)` exits once all work is done.
 
 ```go main.go
 func main() {
@@ -35,17 +35,19 @@ func main() {
     spider, err := my_scraper.New(ctx)
     // ... error handling
 
-    spider.StartRequests(ctx)
-
-    if err := spider.Wait(true); err != nil {
+    if err := spider.Wait(true); err != nil && !errors.Is(err, context.Canceled) {
         // handle error
     }
 }
 ```
 
+<Tip>
+  Don't pass `true` to `Wait()` if the engine should keep running once it's idle, e.g. while it accepts jobs from an external source.
+</Tip>
+
 ### `base.go`
 
-Engine setup. Wires together `gos.New()`, middlewares, pipelines, and registers your spider. You rarely need to modify this beyond adding signal handlers.
+Engine setup. Wires together `gos.New()` with the duplicate request store, middlewares, pipelines, and registers your spider. You rarely need to modify this beyond adding signal handlers.
 
 ### `spider.go`
 
@@ -61,7 +63,7 @@ Defines your data model as a Go struct.
 
 ### `settings.go`
 
-Centralized configuration for middlewares, pipelines, and engine tuning. All environment-variable-based settings (timeouts, retry counts, worker pool size) are defined here.
+Centralized configuration for middlewares, pipelines, the [duplicate request store](/concepts/duplicate-requests) and engine tuning. All environment-variable-based settings (timeouts, retry counts, worker pool size, [named downloaders](/downloaders/overview)) are defined here.
 
 ### `job.go`
 

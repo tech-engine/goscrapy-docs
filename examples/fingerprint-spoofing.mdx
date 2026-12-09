@@ -1,14 +1,14 @@
 ---
 title: "Fingerprint Spoofing"
-description: "Bypass bot detection with Azure TLS middleware"
+description: "Bypass bot detection with the AzureTLS downloader"
 ---
 
-This example demonstrates how to use the `AzureTLS` middleware to spoof TLS fingerprints and bypass advanced bot protection (Cloudflare, Akamai, etc.).
+This example demonstrates how to use the [AzureTLS downloader](/downloaders/azuretls) to spoof TLS fingerprints and bypass advanced bot protection (Cloudflare, Akamai, etc.).
 
 **Key concepts demonstrated:**
 
-- Configuring the Azure TLS middleware for browser fingerprint emulation
-- Per-request TLS and proxy override via context
+- Binding the AzureTLS downloader to a name with a `DOWNLOADER_<NAME>` DSN
+- Sending a request with it, with its own proxy
 
 ## main.go
 
@@ -21,7 +21,7 @@ func main() {
     // ... error handling
 
     if err := spider.Wait(true); err != nil && !errors.Is(err, context.Canceled) {
-        fmt.Fprintf(os.Stderr, "❌ Engine finished with error: %v\n", err)
+        fmt.Printf("❌ Engine finished with error: %v\n", err)
     }
 }
 ```
@@ -29,28 +29,38 @@ func main() {
 ## settings.go
 
 ```go settings.go
-var azureTLSOpts = &middlewares.AzureTLSOptions{
-    Browser: "firefox",
-}
+import (
+    // registers azuretls:// for DOWNLOADER_STEALTH
+    _ "github.com/tech-engine/goscrapy/downloader/azuretls"
+)
+
+// Named downloaders, used with req.Downloader(name)
+const DOWNLOADER_STEALTH = "azuretls://?profile=firefox"
 
 var MIDDLEWARES = []middlewaremanager.Middleware{
     middlewares.Retry(),
-    // Disable MultiCookieJar when using AzureTLS (it handles cookies internally)
-    middlewares.AzureTLS(azureTLSOpts),
-    middlewares.DupeFilter(),
+    // middlewares.MultiCookieJar, // disable when using azureTLS as azureTLS handles cookie management
+}
+
+func init() {
+    var settings = map[string]string{
+        // ...
+        "DOWNLOADER_STEALTH": DOWNLOADER_STEALTH,
+    }
+    // ...
 }
 ```
 
-## spider.go (Per-Request Override)
+## spider.go
 
 ```go spider.go
 func (s *Spider) Open(ctx context.Context) {
-    // Override TLS options per-request via context
-    ctx = middlewares.WithAzureTLSOptions(ctx, &middlewares.AzureTLSOptions{
-        Browser: middlewares.BrowserFirefox,
-        Proxy:   "http://user:pass@myproxy.com:8080",
-    })
-    req := s.Request(ctx).Url("https://tls.peet.ws/api/all")
+    req := s.Request(ctx).
+        Url("https://tls.peet.ws/api/all").
+        Downloader("stealth").
+        Proxy("http://user:pass@myproxy.com:8080").
+        // the firefox profile only changes the TLS fingerprint
+        SetHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:138.0) Gecko/20100101 Firefox/138.0")
     s.Parse(req, s.parse)
 }
 
@@ -59,6 +69,8 @@ func (s *Spider) parse(ctx context.Context, resp core.IResponseReader) {
     fmt.Println(string(resp.Bytes()))
 }
 ```
+
+Replace the proxy with your own, or remove the `Proxy` line to connect directly.
 
 ## Running
 

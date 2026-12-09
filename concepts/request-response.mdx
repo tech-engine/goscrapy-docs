@@ -30,8 +30,16 @@ req := s.Request(ctx).
 | `GetHeader(k)` | Get the value of a specific header. |
 | `Meta(k, v)` | Attach metadata to pass between callbacks. |
 | `CookieJar(key)` | Assign this request to a named cookie session. |
+| `MaxRetries(n)` | Override the Retry middleware's max retries for this request. |
+| `Proxy(url)` | Set the proxy for this request, e.g. `http://user:pass@host:port`. |
+| `Downloader(name)` | Send this request with a named [downloader](/downloaders/overview), e.g. a browser. |
+| `Hint(k, v)` | Pass a setting to one downloader, e.g. `azuretls.profile`. The others ignore it. |
+| `DontFilter()` | Let this request through [duplicate filtering](/concepts/duplicate-requests), e.g. to fetch a page again. |
+| `Fingerprint()` | Return the key duplicate filtering uses for this request. |
 | `Context(ctx)` | Override the request context. |
 | `Clone()` | Create a deep copy of this request. |
+
+`MaxRetries`, `Proxy`, `Downloader` and `Hint` are saved with the request, so they work with [distributed queues](/advanced/distributed) like Redis too.
 
 ### Cookie Management
 

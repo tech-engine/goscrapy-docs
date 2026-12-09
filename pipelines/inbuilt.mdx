@@ -25,4 +25,30 @@ export2JSON := json.New[*Record](json.Options{
 })
 ```
 
-GoScrapy also includes built-in pipelines for **MongoDB**, **Google Sheets**, and **Firebase**.
+## MongoDB Pipeline
+
+Inserts each record as a document, from `github.com/tech-engine/goscrapy/pkg/builtin/pipelines/mongodb`.
+
+```go settings.go
+export2Mongo := mongodb.New[*Record]("mongodb://localhost:27017", "books_db", "books")
+```
+
+## Google Sheets Pipeline
+
+Appends each record as a row, from `github.com/tech-engine/goscrapy/pkg/builtin/pipelines/gsheet`. It takes a service account key file, the spreadsheet ID and the sheet's ID, the `gid` in its URL.
+
+```go settings.go
+export2Sheet := gsheet.New[*Record]("service-account.json", "<SPREADSHEET_ID>", 0)
+```
+
+## Firebase Pipeline
+
+Pushes each record to a Realtime Database path, from `github.com/tech-engine/goscrapy/pkg/builtin/pipelines/firebase`. It takes the database URL, regional `*.firebasedatabase.app` ones too, a service account key file and the path.
+
+```go settings.go
+export2Firebase := firebase.New[*Record]("https://<PROJECT>.firebaseio.com", "service-account.json", "books")
+```
+
+<Note>
+  The MongoDB, Google Sheets and Firebase pipelines connect in `Open`, so a connection error stops the engine and `Wait()` returns it. MongoDB and Google Sheets skip fields tagged `csv:"-"`, like the job. Firebase stores the record as JSON, so it follows the `json` tags.
+</Note>

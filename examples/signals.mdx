@@ -9,7 +9,7 @@ This example demonstrates the full power of GoScrapy's signal system, including 
 
 - Wiring explicit signals (`OnEngineStarted`, `OnItemScraped`, etc.) in `base.go`
 - Auto-discovered lifecycle hooks (`Open`, `Close`, `Idle`, `Error`) on the spider
-- Observing dropped requests (e.g., by DupeFilter)
+- Observing a duplicate request dropped by the engine's `DupeStore`
 
 ## main.go
 
@@ -32,7 +32,8 @@ func main() {
 
 ```go base.go expandable
 func New(ctx context.Context) (*Spider, error) {
-    app, _ := gos.New[*Record]()
+    // DUPESTORE from settings.go drops the duplicate request
+    app, _ := gos.New[*Record](&gos.Config{DupeStore: DUPESTORE})
     app.WithMiddlewares(MIDDLEWARES...).WithPipelines(PIPELINES...)
 
     spider := &Spider{ICoreSpider: app}

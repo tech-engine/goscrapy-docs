@@ -31,14 +31,15 @@ GoScrapy requires **Go 1.26** or higher.
     When prompted, accept to resolve dependencies (`go mod tidy`).
   </Step>
   <Step title="Write Your Parsing Logic">
-    Open `my_scraper/spider.go` and add a `StartRequests` method to seed the initial URL:
+    Open `my_scraper/spider.go`. Its `Open` method seeds the first request when the engine starts, point it at your site and write the `parse` callback:
 
     ```go spider.go
-    func (s *Spider) StartRequests(ctx context.Context) {
+    // open is auto-called by goscrapy during engine startup
+    func (s *Spider) Open(ctx context.Context) {
         req := s.Request(ctx).Url("https://books.toscrape.com")
         s.Parse(req, s.parse)
     }
-    
+
     func (s *Spider) parse(ctx context.Context, resp core.IResponseReader) {
         s.Logger().Infof("Status: %d, URL: %s", resp.StatusCode(), resp.Request().URL)
         // your extraction logic here...
@@ -52,6 +53,6 @@ GoScrapy requires **Go 1.26** or higher.
     go run main.go
     ```
 
-    You should see GoScrapy's banner followed by your spider's log output. Press `Ctrl+C` to stop.
+    You should see your spider's log output. It exits once all its requests are done, or press `Ctrl+C` to stop it earlier.
   </Step>
 </Steps>

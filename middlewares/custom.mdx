@@ -44,7 +44,6 @@ var MIDDLEWARES = []middlewaremanager.Middleware{
     LoggingMiddleware,          // your custom middleware
     middlewares.Retry(),        // built-in retry
     middlewares.MultiCookieJar, // built-in cookie management
-    middlewares.DupeFilter(),   // built-in duplicate filter
 }
 ```
 

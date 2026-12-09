@@ -89,7 +89,9 @@ Here is an example of a **Custom Item Pipeline** that also acts as a Collector. 
 package my_spider
 
 import (
+    "context"
     "sync/atomic"
+
     "github.com/tech-engine/goscrapy/pkg/core"
     "github.com/tech-engine/goscrapy/pkg/engine"
     ts "github.com/tech-engine/goscrapy/pkg/telemetry/stats"
@@ -106,10 +108,8 @@ type MetricsPipeline struct {
 }
 
 // Satisfy IPipeline: Process an item and increment the counter safely
-func (p *MetricsPipeline) ProcessItem(pi engine.IPipelineItem, out core.IOutput[*Record]) error {
-    record := pi.GetItem().(*Record)
-    
-    // ... logic to save record to Database ...
+func (p *MetricsPipeline) ProcessItem(item engine.IPipelineItem, out core.IOutput[*Record]) error {
+    // ... logic to save out.Record() to Database ...
 
     p.savedCount.Add(1)
 
@@ -210,6 +210,27 @@ func New(ctx context.Context) (*Spider, error) {
     spider := &Spider{ICoreSpider: app}
     app.RegisterSpider(spider)
 
+    // the hub starts with the app
+    go func() {
+        _ = app.Start(ctx)
+    }()
+
     return spider, nil
 }
+```
+
+## Built-in Collectors
+
+When the app starts with a hub, it adds these collectors to it for you:
+
+| Name | Snapshot |
+| :-- | :-- |
+| `WorkerPool` | A `worker.WorkerPoolSnapshot` with the active workers, queue depth and capacity, and tasks submitted and dropped. |
+| `Lane/<downloader>` | A `worker.LaneSnapshot` with a lane's `Workers`, `Busy` and `Queued`, for each downloader with a [concurrency limit](/downloaders/overview#concurrency-limits). |
+| Named downloaders | Any [named downloader](/downloaders/overview) that implements `IStatsCollector`. |
+
+The [Stats middleware](/middlewares/inbuilt#stats)'s collector you add yourself, as in the [TUI example](/examples/tui-dashboard).
+
+```go base.go
+hub.AddCollector(HttpStats)
 ```

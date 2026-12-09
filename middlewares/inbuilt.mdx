@@ -17,13 +17,9 @@ retryMiddleware := middlewares.Retry(middlewares.RetryOpts{
 })
 ```
 
-## Dupefilter
+Options you leave out come from `MIDDLEWARE_HTTP_RETRY_MAX_RETRIES`, `MIDDLEWARE_HTTP_RETRY_CODES` and `MIDDLEWARE_HTTP_RETRY_BASE_DELAY` in `settings.go`. A single request can override the max retries with `req.MaxRetries(n)`.
 
-Filters out duplicate requests based on the URL and HTTP method.
-
-```go settings.go
-dupefilterMiddleware := middlewares.DupeFilter()
-```
+An error wrapped with `core.Permanent(err)` is returned right away, as retrying won't fix it.
 
 ## MultiCookieJar
 
@@ -33,6 +29,33 @@ Maintains separate cookie sessions. It automatically uses the `CookieJarKey` set
 cookieMiddleware := middlewares.MultiCookieJar
 ```
 
+## Stats
+
+Records requests, bytes, latency and status codes in a `StatsCollector`, e.g. for the [TUI dashboard](/examples/tui-dashboard).
+
+```go settings.go
+var HttpStats = middlewares.NewStatsCollector()
+
+var MIDDLEWARES = []middlewaremanager.Middleware{
+    middlewares.Stats(HttpStats),
+    // ...
+}
+```
+
+`HttpStats.Print()` prints them, e.g. once the engine stops.
+
+## Dupefilter
+
+Drops duplicate requests once they reach a worker, as a failed request. A request is a duplicate when its method, URL, headers, body, downloader, hints and cookie jar match one seen before.
+
+```go settings.go
+dupefilterMiddleware := middlewares.DupeFilter()
+```
+
+<Note>
+  Projects from `goscrapy startproject` drop duplicates in the engine instead, when they're scheduled, with the same keys. See [Duplicate Requests](/concepts/duplicate-requests). Use one or the other.
+</Note>
+
 ## Azure TLS
 
-Spoofs TLS fingerprints to bypass advanced bot detection mechanisms.
+AzureTLS is now a downloader in its own module, see [AzureTLS](/downloaders/azuretls). The `middlewares.AzureTLS` middleware was removed in v0.33.0.

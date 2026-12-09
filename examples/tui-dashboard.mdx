@@ -13,6 +13,8 @@ This example integrates GoScrapy's telemetry system with a Bubble Tea-based term
 - Wiring the `tui.Dashboard` as a telemetry observer
 - Starting the engine with `gos.StartWithTUI()` instead of `app.Start()`
 
+The dashboard also shows a **Lanes** panel with each lane's busy workers and queued requests, for downloaders with a [concurrency limit](/downloaders/overview#concurrency-limits), e.g. a browser.
+
 ## main.go
 
 ```go main.go
@@ -36,7 +38,7 @@ This is the key file. The TUI is wired in `New()` by creating a `TelemetryHub`, 
 
 ```go base.go expandable
 func New(ctx context.Context, tuiEnabled bool) (*Spider, error) {
-    app, err := gos.New[*Record]()
+    app, err := gos.New[*Record](&gos.Config{DupeStore: DUPESTORE})
     // ...
 
     app.WithMiddlewares(MIDDLEWARES...).
@@ -84,8 +86,11 @@ var MIDDLEWARES = []middlewaremanager.Middleware{
     middlewares.Stats(HttpStats), // must be first to capture all traffic
     middlewares.Retry(),
     middlewares.MultiCookieJar,
-    middlewares.DupeFilter(),
 }
+
+// Drops duplicate requests when they're scheduled, nil keeps them.
+// Fetch a page again with req.DontFilter().
+var DUPESTORE = engine.NewDupeStore(0)
 ```
 
 ## Running

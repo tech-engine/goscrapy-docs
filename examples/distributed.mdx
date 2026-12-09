@@ -10,6 +10,10 @@ This example demonstrates how to distribute GoScrapy's workload across multiple 
 - Implementing a custom `scheduler.ITaskQueue` backed by Redis
 - Injecting the custom queue via `gos.Config{TaskQueue: redisQueue}`
 - Enabling multiple GoScrapy instances to share the same work queue
+- Counting pending tasks across instances, so `Wait(true)` exits once every instance is done
+- A queue per downloader, so an instance only pulls the requests of the downloaders it has
+
+See [Distributed Crawling](/advanced/distributed) for how a shared queue works with the engine.
 
 ## main.go
 
@@ -93,6 +97,42 @@ func (q *redisTaskQueue) Nack(ctx context.Context, handle engine.TaskHandle) err
 ```
 
 A background **reaper goroutine** recovers orphaned tasks (tasks that exceeded the visibility timeout without being Ack'd).
+
+## Pending Tasks and Lanes
+
+`Pending` implements `engine.ITaskCounter`, so every instance knows when the whole crawl is done. `Lane` implements `scheduler.ILaneQueue`, it gives each downloader's requests keys of their own. A lane adds its name to a set before it pushes, and `Pending` counts the main queue and every lane in the set in one Lua script, so a task is never missed between two reads.
+
+```go redis_queue.go expandable
+// Lane gives a downloader's requests a queue of their own, they share the task data
+func (q *redisTaskQueue) Lane(name string) scheduler.ITaskQueue {
+    lane := &redisTaskQueue{
+        client:            q.client,
+        key:               q.key,
+        lane:              name,
+        queueKey:          q.key + ":lane:" + name,
+        activeKey:         q.key + ":active:" + name,
+        dataKey:           q.dataKey,
+        visibilityTimeout: q.visibilityTimeout,
+        reaperInterval:    q.reaperInterval,
+        ctx:               q.ctx,
+        cancel:            q.cancel,
+    }
+
+    go lane.startReaper(lane.reaperInterval)
+
+    return lane
+}
+
+// Pending lets every process know when the crawl is done, it counts queued and active tasks of every lane in one script
+func (q *redisTaskQueue) Pending(ctx context.Context) (int64, error) {
+    keys := []string{q.key, q.key + ":active", q.key + ":lanes"}
+    return pendingRedisScript.Run(ctx, q.client, keys, q.key+":lane:", q.key+":active:").Int64()
+}
+```
+
+<Note>
+  The script builds the lane keys itself, so it needs a single Redis node, as the example's client uses.
+</Note>
 
 ## Running
 
