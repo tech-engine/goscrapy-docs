@@ -1,0 +1,99 @@
+---
+title: "Distributed Crawling"
+description: "Share one crawl across processes and machines"
+---
+
+By default the scheduler keeps its queue in memory. Give it a task queue shared across processes, e.g. on Redis, and every process pulls from it, so you can add processes or machines to a crawl.
+
+```go base.go
+app, err := gos.New[*Record](&gos.Config{
+    DupeStore: DUPESTORE,
+    TaskQueue: redisQueue,
+})
+```
+
+## The Task Queue
+
+A task queue implements `scheduler.ITaskQueue`:
+
+```go ITaskQueue interface
+type ITaskQueue interface {
+    Push(context.Context, QueuedTask) error
+    Pull(context.Context) (QueuedTask, engine.TaskHandle, error)
+    Ack(context.Context, engine.TaskHandle) error
+    Nack(context.Context, engine.TaskHandle) error
+}
+
+type QueuedTask struct {
+    Request      *core.Request
+    CallbackName string
+}
+```
+
+A task is a request and the name of its callback. The engine acks a task once its callback has run, and nacks one it couldn't hand to a worker, e.g. when it shuts down, so the queue gives it out again.
+
+`core.Request` marshals to JSON with its URL, method, headers, body, meta, cookie jar, max retries, proxy, hints and downloader, so all of them survive the queue.
+
+<Note>
+  Meta values go through JSON too, so a number comes back as a `float64` and a struct as a `map[string]any`.
+</Note>
+
+## Callbacks
+
+A process runs a task another process scheduled by its callback's name. Exported spider methods are found by their name, so use them as callbacks:
+
+```go spider.go
+func (s *Spider) Open(ctx context.Context) {
+    s.Parse(s.Request(ctx).Url(s.baseUrl), s.ParseListing)
+}
+
+// exported, so any process can run it
+func (s *Spider) ParseListing(ctx context.Context, resp core.IResponseReader) {
+    // ...
+}
+```
+
+An unexported method or a closure runs only in a process that scheduled it itself.
+
+## Knowing When the Crawl Is Done
+
+A process only knows about the requests it scheduled. A shared queue that implements `engine.ITaskCounter` tells every process what's left in all of them:
+
+```go ITaskCounter interface
+type ITaskCounter interface {
+    // tasks queued or in flight in every process, read atomically
+    Pending(context.Context) (int64, error)
+}
+```
+
+`Wait(true)` then exits once every process is done.
+
+<Warning>
+  A process that seeds nothing and starts on an empty queue exits right away. Use `Wait()` for those.
+</Warning>
+
+## Lanes
+
+Each named [downloader](/downloaders/overview)'s requests get a queue of their own, a lane, which the engine pulls on its own. A shared queue gives them with `scheduler.ILaneQueue`:
+
+```go ILaneQueue interface
+type ILaneQueue interface {
+    ITaskQueue
+    // called once per lane
+    Lane(name string) ITaskQueue
+}
+```
+
+A process then only pulls the lanes of the downloaders it has, so one without a browser leaves the renders to one with it. A lane of workers takes a request only once a worker is free, so a render doesn't wait in a process past the queue's visibility timeout and run twice.
+
+`Pending` has to count every lane in one read. Otherwise a parent acked between two reads hides its child, and a process exits early.
+
+A shared queue without lanes is shared by all downloaders, with a warning. A request for a downloader no process has waits in its lane until a process with that downloader pulls it.
+
+## Duplicates
+
+Each process remembers only the requests it scheduled. A shared `engine.IDupeStore` dedupes across all of them, see [Duplicate Requests](/concepts/duplicate-requests).
+
+<Tip>
+  The [Distributed Scraping example](/examples/distributed) implements all of this on Redis.
+</Tip>

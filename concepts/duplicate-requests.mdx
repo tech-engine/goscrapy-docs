@@ -1,0 +1,68 @@
+---
+title: "Duplicate Requests"
+description: "Drop requests your spider has already scheduled"
+---
+
+A request already seen is dropped when it's scheduled, before it takes a queue slot or a worker. Projects from `goscrapy startproject` set it up in `settings.go`:
+
+```go settings.go
+// Drops duplicate requests when they're scheduled, nil keeps them.
+// Fetch a page again with req.DontFilter().
+var DUPESTORE = engine.NewDupeStore(0)
+```
+
+and pass it to `gos.New` in `base.go`:
+
+```go base.go
+app, err := gos.New[*Record](&gos.Config{DupeStore: DUPESTORE})
+```
+
+Without a `DupeStore`, every request is sent, duplicates included.
+
+## What Counts as a Duplicate
+
+A request is a duplicate when its method, URL, headers, body, downloader, hints and cookie jar match one seen before. `req.Fingerprint()` returns that key.
+
+So the same URL fetched with two cookie jars, e.g. two accounts, is not a duplicate.
+
+## Fetching a Page Again
+
+`DontFilter()` lets a request through, e.g. to fetch a page again:
+
+```go spider.go
+req := s.Request(ctx).Url(url).DontFilter()
+s.Parse(req, s.parse)
+```
+
+## Observing Dropped Requests
+
+A dropped request emits `RequestDropped` with `engine.ErrDuplicateRequest`:
+
+```go base.go
+app.OnRequestDropped(func(ctx context.Context, req *core.Request, err error) {
+    if errors.Is(err, engine.ErrDuplicateRequest) {
+        log.Printf("duplicate: %s", req.URL)
+    }
+})
+```
+
+## The Store
+
+`engine.NewDupeStore(n)` keeps the keys in memory, at most `n` of them, `0` for no limit. Past the limit new keys aren't remembered, so they're never seen as duplicates.
+
+With a [task queue shared across processes](/advanced/distributed), each process remembers only what it scheduled. A shared store that implements `engine.IDupeStore`, e.g. on Redis, dedupes across all of them:
+
+```go IDupeStore interface
+type IDupeStore interface {
+    // Add remembers key and reports whether it was seen before
+    Add(key [32]byte) bool
+}
+```
+
+## The DupeFilter Middleware
+
+Projects created before v1.3.0 drop duplicates with `middlewares.DupeFilter()`. It still works and uses the same keys, but a duplicate is dropped only once it reaches a worker, as a failed request with an error log and `Spider.Error`.
+
+<Warning>
+  Use one or the other. A store shared by both would drop every request.
+</Warning>

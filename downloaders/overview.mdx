@@ -1,0 +1,149 @@
+---
+title: "Overview"
+description: "Send requests with a browser, a TLS fingerprint or your own client"
+---
+
+A downloader is the last step of a request, the one that sends it. Requests use the default HTTP client unless they name a downloader with `req.Downloader(name)`. Middlewares wrap every downloader, so retries, cookies and stats work the same whichever one sends the request.
+
+```mermaid
+flowchart LR
+    W[Worker Pool] --> M[[Middlewares]] --> R{Downloaders}
+    R -- default --> C([HTTP Client])
+    R -- browser --> B([Browser])
+    R -- stealth --> A([AzureTLS])
+```
+
+GoScrapy ships two, each in a module of its own, so your project only depends on the ones it uses.
+
+<CardGroup cols={2}>
+  <Card title="Browser Rendering" icon="window-maximize" href="/downloaders/browser">
+    Render JavaScript pages in Chrome, locally or on a hosted browser.
+  </Card>
+
+  <Card title="AzureTLS" icon="shield" href="/downloaders/azuretls">
+    Send requests with a browser's TLS fingerprint.
+  </Card>
+</CardGroup>
+
+## Binding a Downloader
+
+Bind a name to a DSN in `settings.go`. Importing the module registers its DSN scheme:
+
+```go settings.go
+import _ "github.com/tech-engine/goscrapy/downloader/azuretls"
+
+// Named downloaders, used with req.Downloader(name)
+const DOWNLOADER_STEALTH = "azuretls://?profile=firefox"
+```
+
+Then add it to the settings map in `init`, which copies your settings to the environment:
+
+```go settings.go
+func init() {
+    var settings = map[string]string{
+        // ...
+        "DOWNLOADER_STEALTH": DOWNLOADER_STEALTH,
+    }
+    // ...
+}
+```
+
+Any `DOWNLOADER_<NAME>` environment variable binds a downloader, so you can also set one outside your code.
+
+To build one yourself, bind it in code with `gos.Config.Downloaders`. A name bound in code wins over the environment:
+
+```go base.go
+app, err := gos.New[*Record](&gos.Config{
+    DupeStore: DUPESTORE,
+    Downloaders: map[string]http.RoundTripper{
+        "stealth": azuretls.New(&azuretls.Options{Profile: azuretls.ProfileFirefox}),
+    },
+})
+```
+
+Names are case insensitive. `default` is reserved for the default client, which you set with `gos.Config.Client`.
+
+## Sending Requests With It
+
+```go spider.go
+req := s.Request(ctx).Url("https://tls.peet.ws/api/all").Downloader("stealth")
+s.Parse(req, s.parse)
+```
+
+An unknown name fails the request, it never falls back to the default client.
+
+## Per Request Settings
+
+| Method | Description |
+| :-- | :-- |
+| `Proxy(url)` | The proxy for this request, e.g. `http://user:pass@host:port`. The default client, AzureTLS and the browser honor it. |
+| `Hint(key, value)` | A setting for one downloader, the others ignore it, e.g. `azuretls.profile`. |
+| `CookieJar(key)` | The cookie session. AzureTLS and the browser keep a session per cookie jar. |
+
+They're saved with the request, so they work with [distributed queues](/advanced/distributed) like Redis too.
+
+## Concurrency Limits
+
+A downloader that runs a fixed number of requests at once, e.g. a browser with 4 pages, implements `downloader.IConcurrencyLimiter`:
+
+```go IConcurrencyLimiter interface
+type IConcurrencyLimiter interface {
+    MaxConcurrency() int
+}
+```
+
+Its requests get a lane, a queue and `MaxConcurrency` workers of their own. They wait in the lane instead of holding the shared workers, so other requests don't wait behind slow ones. The [TUI](/examples/tui-dashboard) shows each lane's busy workers and queued requests.
+
+## Lifecycle and Stats
+
+Downloaders opened from a `DOWNLOADER_<NAME>` DSN are closed once the engine stops, if they implement `io.Closer`. The ones you bind with `gos.Config.Downloaders` are yours to close.
+
+A named downloader that implements `stats.IStatsCollector` is added to the [telemetry hub](/advanced/telemetry).
+
+## Writing Your Own
+
+A downloader is an `http.RoundTripper`. To bind it with a DSN, register its scheme in `init`, the way `database/sql` drivers register:
+
+```go slowapi/slowapi.go expandable
+package slowapi
+
+import (
+    "net/http"
+    "net/url"
+    "strconv"
+
+    "github.com/tech-engine/goscrapy/pkg/downloader"
+)
+
+func init() {
+    // DOWNLOADER_API=slowapi://?max=2
+    downloader.Register("slowapi", func(dsn *url.URL) (http.RoundTripper, error) {
+        max, err := strconv.Atoi(dsn.Query().Get("max"))
+        if err != nil {
+            return nil, err
+        }
+        return &slowAPI{next: http.DefaultTransport, max: max}, nil
+    })
+}
+
+// slowAPI is for an API that allows only a few requests at once
+type slowAPI struct {
+    next http.RoundTripper
+    max  int
+}
+
+func (d *slowAPI) RoundTrip(req *http.Request) (*http.Response, error) {
+    return d.next.RoundTrip(req)
+}
+
+// its requests get max workers of their own, so at most max run at once
+func (d *slowAPI) MaxConcurrency() int {
+    return d.max
+}
+```
+
+Import the package in `settings.go` and bind it like any other, `const DOWNLOADER_API = "slowapi://?max=2"`.
+
+<Tip>
+  Wrap an error with `core.Permanent(err)` when retrying won't fix it, e.g. a hint with an unknown value. The Retry middleware returns it right away.
+</Tip>

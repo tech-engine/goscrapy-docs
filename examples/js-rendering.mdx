@@ -1,0 +1,96 @@
+---
+title: "JS Rendering"
+description: "Scrape pages that build their content with JavaScript"
+---
+
+This example scrapes [quotes.toscrape.com/js](https://quotes.toscrape.com/js/), whose quotes are added by a script. Each page is rendered in a browser until they show up, then parsed with Gosm as usual.
+
+**Key concepts demonstrated:**
+
+- Binding a local browser as the `browser` downloader
+- Rendering requests with a `browser.Steps()` spec
+- Gosm on a rendered page, and pagination through rendered pages
+
+## settings.go
+
+```go settings.go
+import (
+    // registers cdp:// for DOWNLOADER_BROWSER
+    _ "github.com/tech-engine/goscrapy/browser/cdp"
+)
+
+// launches Chrome, or Edge on Windows, browser.Render sends requests to it
+const DOWNLOADER_BROWSER = "cdp://local"
+
+func init() {
+    var settings = map[string]string{
+        // ...
+        "DOWNLOADER_BROWSER": DOWNLOADER_BROWSER,
+    }
+    // ...
+}
+```
+
+## spider.go
+
+```go spider.go expandable
+// the quotes are added by a script, so each page is rendered in a browser until they show up
+var quotesPage = browser.Steps().WaitFor(".quote")
+
+func (s *Spider) Open(ctx context.Context) {
+    req := s.Request(ctx).Url("https://quotes.toscrape.com/js/")
+    s.Parse(quotesPage.Render(req), s.parse)
+}
+
+func (s *Spider) parse(ctx context.Context, resp core.IResponseReader) {
+    s.Logger().Infof("GET: %d %s", resp.StatusCode(), resp.Request().URL)
+
+    var list Listing
+    _ = gosm.Map(resp, &list)
+
+    for i := range min(len(list.Texts), len(list.Authors)) {
+        s.Yield(&Record{Text: list.Texts[i], Author: list.Authors[i]})
+    }
+
+    if list.NextPage == "" {
+        return
+    }
+
+    next, err := resp.Request().URL.Parse(list.NextPage)
+    if err != nil {
+        s.Logger().Errorf("next page: %v", err)
+        return
+    }
+    s.Parse(quotesPage.Render(s.Request(ctx).Url(next)), s.parse)
+}
+```
+
+## record.go
+
+```go record.go
+type Record struct {
+    J      *Job   `json:"-" csv:"-"`
+    Text   string `json:"text" csv:"text"`
+    Author string `json:"author" csv:"author"`
+}
+
+// a quote has one text and one author, so they pair up by index
+type Listing struct {
+    Texts    []string `gos_css:".quote .text"`
+    Authors  []string `gos_css:".quote .author"`
+    NextPage string   `gos_css:"li.next a@href"`
+}
+```
+
+## Running
+
+Chrome, or Edge on Windows, has to be installed.
+
+```bash Terminal
+cd _examples/js_rendering
+go run main.go
+```
+
+<Tip>
+  See [Browser Rendering](/downloaders/browser) for every step, scripts, sessions and the DSN options.
+</Tip>

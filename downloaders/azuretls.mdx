@@ -1,0 +1,89 @@
+---
+title: "AzureTLS"
+description: "Send requests with a browser's TLS fingerprint"
+---
+
+Some sites tell scrapers apart from browsers by their TLS fingerprint. The AzureTLS downloader sends requests with a real browser's fingerprint, using [azuretls-client](https://github.com/Noooste/azuretls-client). It's a module of its own, so GoScrapy doesn't depend on azuretls-client unless you use it.
+
+```bash Terminal
+go get github.com/tech-engine/goscrapy/downloader/azuretls
+```
+
+## Binding It
+
+Import it and bind it to a name in `settings.go`:
+
+```go settings.go
+// registers azuretls:// for DOWNLOADER_STEALTH
+import _ "github.com/tech-engine/goscrapy/downloader/azuretls"
+
+// Named downloaders, used with req.Downloader(name)
+const DOWNLOADER_STEALTH = "azuretls://?profile=firefox"
+```
+
+and add `"DOWNLOADER_STEALTH": DOWNLOADER_STEALTH` to the settings map in `init`. Then send requests with it:
+
+```go spider.go
+req := s.Request(ctx).
+    Url("https://tls.peet.ws/api/all").
+    Downloader("stealth").
+    // the firefox profile only changes the TLS fingerprint
+    SetHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:138.0) Gecko/20100101 Firefox/138.0")
+s.Parse(req, s.parse)
+```
+
+<Note>
+  The profile doesn't change the `User-Agent`, so set one that matches it on the request.
+</Note>
+
+## DSN Options
+
+Options go in the query, e.g. `azuretls://?profile=firefox`.
+
+| Option | Description |
+| :-- | :-- |
+| `profile` | `chrome` (default), `firefox`, `safari` or `edge`. An unknown profile fails instead of falling back to Chrome. |
+| `ja3` | A custom JA3 fingerprint. |
+| `proxy` | The proxy for every request, url-encoded. |
+
+An unknown option fails too, so a typo never falls back to the defaults.
+
+In code, bind `azuretls.New` with `gos.Config.Downloaders`:
+
+```go base.go
+app, err := gos.New[*Record](&gos.Config{
+    Downloaders: map[string]http.RoundTripper{
+        "stealth": azuretls.New(&azuretls.Options{Profile: azuretls.ProfileFirefox}),
+    },
+})
+```
+
+## Per Request Settings
+
+The DSN's options apply to every request, a request can override them:
+
+```go spider.go
+req := s.Request(ctx).
+    Url(url).
+    Downloader("stealth").
+    Proxy("http://user:pass@myproxy.com:8080").
+    Hint("azuretls.profile", "safari").
+    CookieJar("account1")
+```
+
+| Method | Description |
+| :-- | :-- |
+| `Proxy(url)` | The proxy for this request. |
+| `Hint("azuretls.profile", p)` | The profile for this request. |
+| `Hint("azuretls.ja3", ja3)` | The JA3 fingerprint for this request. |
+| `CookieJar(key)` | The session, each cookie jar gets its own. Sessions unused for 5 minutes are closed when a new one opens. |
+
+AzureTLS keeps the cookies in its sessions, which is why the example leaves the `MultiCookieJar` middleware out.
+
+## Timeout
+
+AzureTLS uses `MIDDLEWARE_HTTP_TIMEOUT_MS` like the default client, 10s unless set, for each attempt.
+
+<Tip>
+  See the [Fingerprint Spoofing example](/examples/fingerprint-spoofing) for a complete project.
+</Tip>

@@ -34,7 +34,16 @@
           "architecture",
           "concepts/request-response",
           "concepts/selectors",
-          "concepts/declarative-mapping"
+          "concepts/declarative-mapping",
+          "concepts/duplicate-requests"
+        ]
+      },
+      {
+        "group": "Downloaders",
+        "pages": [
+          "downloaders/overview",
+          "downloaders/browser",
+          "downloaders/azuretls"
         ]
       },
       {
@@ -57,7 +66,8 @@
         "group": "Advanced",
         "pages": [
           "concepts/signals",
-          "advanced/telemetry"
+          "advanced/telemetry",
+          "advanced/distributed"
         ]
       },
       {
@@ -67,6 +77,7 @@
           "examples/books-to-scrape",
           "examples/json-api",
           "examples/fingerprint-spoofing",
+          "examples/js-rendering",
           "examples/google-finance",
           "examples/google-maps",
           "examples/signals",

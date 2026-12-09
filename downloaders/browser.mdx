@@ -1,0 +1,203 @@
+---
+title: "Browser Rendering"
+description: "Render JavaScript pages in a browser before parsing them"
+---
+
+Some pages build their content with JavaScript. GoScrapy can render them in a browser first, so selectors and Gosm see the page as a user does. Rendering lives in its own modules, so GoScrapy doesn't depend on a browser library unless you use one.
+
+```bash Terminal
+go get github.com/tech-engine/goscrapy/browser github.com/tech-engine/goscrapy/browser/cdp
+```
+
+## Binding a Browser
+
+Bind a browser like any other [downloader](/downloaders/overview), in `settings.go`:
+
+```go settings.go
+import _ "github.com/tech-engine/goscrapy/browser/cdp"
+
+// launches Chrome, or Edge on Windows
+const DOWNLOADER_BROWSER = "cdp://local"
+```
+
+and add `"DOWNLOADER_BROWSER": DOWNLOADER_BROWSER` to the settings map in `init`. Renders go to the downloader named `browser`, unless the request names another one with `req.Downloader`.
+
+## Rendering a Page
+
+Declare once what a page needs, and render requests with it:
+
+```go spider.go
+var quotesPage = browser.Steps().
+    WaitFor(".quote").
+    ClickIfVisible("#cookie-accept").
+    ScrollDown(3).
+    Screenshot().
+    Capture("*/api/*")
+
+func (s *Spider) Open(ctx context.Context) {
+    req := s.Request(ctx).Url("https://quotes.toscrape.com/js/")
+    s.Parse(quotesPage.Render(req), s.parse)
+}
+
+func (s *Spider) parse(ctx context.Context, resp core.IResponseReader) {
+    // resp is the rendered page, selectors and Gosm work as usual
+
+    if r, ok := browser.ResultFrom(resp); ok {
+        _ = r.Screenshots // PNGs, in step order
+        _ = r.Captured    // responses matched by Capture, e.g. the page's API calls
+    }
+}
+```
+
+`browser.Render(req)` renders a request with no steps.
+
+A spec is a value, so it's safe to share and extend, e.g. `quotesPage.Click("#more")`.
+
+## Steps
+
+Steps run in order, once the page has loaded.
+
+| Step | Description |
+| :-- | :-- |
+| `WaitFor(sel)` | Waits until `sel` is visible. |
+| `WaitReady(sel)` | Waits until `sel` is in the DOM, visible or not. |
+| `WaitIdle()` | Waits until no request is in flight for 500ms. |
+| `Sleep(d)` | Waits for `d`. |
+| `Click(sel)` | Clicks `sel` once it's visible. |
+| `ClickIfVisible(sel)` | Clicks `sel` only if it's visible at that point, e.g. a cookie banner. |
+| `Type(sel, text)` | Types `text` into `sel`. |
+| `Press(key)` | Presses a key, e.g. `Enter`. |
+| `ScrollDown(n)` | Scrolls to the bottom `n` times, waiting for the page to go idle in between. |
+| `Eval(js)` | Runs `js` in the page, its result is ignored. |
+| `Screenshot()` | Takes a full page PNG at that point. |
+| `Run(script)` | Runs a Go function on the page, see below. |
+
+These cover the whole render, wherever they are in the chain:
+
+| Option | Description |
+| :-- | :-- |
+| `Capture(globs...)` | Keeps the responses whose URL matches a glob, `*` matches anything. |
+| `Block(types...)` | Stops the page from loading `image`, `media`, `font` or `stylesheet` resources. |
+| `Timeout(d)` | Limits the whole render, it overrides the DSN's `page_timeout`. |
+
+`browser.ResultFrom(resp)` returns what the render kept: `Screenshots`, `Captured` (each with its `URL`, `Status`, `Header` and `Body`) and the `Values` scripts set.
+
+## Driving a Page From Go
+
+When a page needs some logic, `Run` drives it from Go:
+
+```go spider.go expandable
+// clicks "load more" until it's gone, then counts the items
+func loadAll(ctx context.Context, p *browser.Page) error {
+    for {
+        more, err := p.Visible(".load-more")
+        if err != nil {
+            return err
+        }
+        if !more {
+            break
+        }
+        if err := p.Click(".load-more"); err != nil {
+            return err
+        }
+        if err := p.WaitIdle(); err != nil {
+            return err
+        }
+    }
+
+    var n int
+    if err := p.Eval("document.querySelectorAll('.item').length", &n); err != nil {
+        return err
+    }
+    p.Set("items", n) // r.Values["items"]
+    return nil
+}
+
+var listPage = browser.Steps().WaitFor(".item").Run(loadAll)
+```
+
+`Run` takes a named func or a method, not a closure, as the spec carries its name. Its errors are retried unless wrapped with `core.Permanent`.
+
+Besides the steps above, a `Page` has `Visible(sel)`, `Eval(js, &out)`, `HTML()`, `URL()`, `Navigate(url)`, `Snapshot()` and `Set(key, value)`.
+
+### Yielding As You Go
+
+A script that's a spider method can `Yield` and `Parse` as it goes, while the page is still open. `p.Snapshot()` returns the page as it is now as a response, so selectors and Gosm work on it:
+
+```go spider.go expandable
+// clicks through results that change in place, yielding each page as it shows
+func (s *Spider) allPages(ctx context.Context, p *browser.Page) error {
+    for {
+        snap, err := p.Snapshot()
+        if err != nil {
+            return err
+        }
+        for _, title := range snap.Css(".result .title").Text() {
+            s.Yield(&Record{Title: title})
+        }
+
+        next, err := p.Visible(".next")
+        if err != nil || !next {
+            return err
+        }
+        if err := p.Click(".next"); err != nil {
+            return err
+        }
+        if err := p.WaitIdle(); err != nil {
+            return err
+        }
+    }
+}
+```
+
+A method needs its spider, so build its spec in `New`, e.g. `spider.listPage = browser.Steps().WaitFor(".result").Run(spider.allPages)`.
+
+<Warning>
+  Items a script yielded aren't taken back when the render fails, so a retry yields them again.
+</Warning>
+
+## Sessions and Cookies
+
+`req.Proxy` works per request. Without a `CookieJar` each render gets a browser context of its own, so cookies don't carry over.
+
+Requests with the same `CookieJar` and proxy share a session instead, a context whose cookies and storage last between renders, so a login done in the browser carries over. The browser's cookies also come back as `Set-Cookie`, so with `middlewares.MultiCookieJar` plain requests in that jar send them too.
+
+## Methods and Bodies
+
+A request renders with its method and body, e.g. the POST a search form sends:
+
+```go spider.go
+req := s.Request(ctx).Url("https://example.com/search").
+    Method("POST").
+    SetHeader("Content-Type", "application/x-www-form-urlencoded").
+    Body("q=go+scraping")
+
+s.Parse(browser.Render(req), s.parse)
+```
+
+`Content-Type` only goes on the page's request, not the ones the page makes. `Origin` is the site's own unless set, as its own form would send it. Chrome refuses `CONNECT`, `TRACE` and `TRACK`.
+
+## DSN Options
+
+| DSN | Description |
+| :-- | :-- |
+| `cdp://local` | Launches a local browser. Takes `headless=false`, `exec_path=/path/to/chrome` and `sandbox=false`, which Chrome needs as root, e.g. in Docker. |
+| `cdp+ws://127.0.0.1:9222` | A browser started with `--remote-debugging-port=9222`. |
+| `cdp+wss://host?token=...` | A hosted browser, the query is passed on as it is. |
+
+Every DSN also takes:
+
+| Option | Default | Description |
+| :-- | :-- | :-- |
+| `max_pages` | `4` | Pages rendering at once. |
+| `page_timeout` | `45s` | Limit for a render. |
+| `retire_after` | `0` | Pages before the browser is restarted, `0` never. |
+| `block` | | Resources to block on every page, e.g. `image,font`. |
+| `max_sessions` | `16` | Sessions kept open. |
+| `session_idle` | `5m` | How long an unused session is kept. |
+
+Renders run on `max_pages` workers of their own, so other requests don't wait behind them.
+
+<Tip>
+  See the [JS Rendering example](/examples/js-rendering) for a complete project.
+</Tip>
