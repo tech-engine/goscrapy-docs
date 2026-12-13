@@ -76,11 +76,26 @@ These cover the whole render, wherever they are in the chain:
 
 | Option | Description |
 | :-- | :-- |
+| `InitScript(s)` | Runs `s` in every document the render loads, before the document's own scripts, see below. |
 | `Capture(globs...)` | Keeps the responses whose URL matches a glob, `*` matches anything. |
 | `Block(types...)` | Stops the page from loading `image`, `media`, `font` or `stylesheet` resources. |
+| `BlockURL(globs...)` | Fails the page's requests whose URL matches a glob, e.g. `*/ads/*`. |
 | `Timeout(d)` | Limits the whole render, it overrides the DSN's `page_timeout`. |
 
 `browser.ResultFrom(resp)` returns what the render kept: `Screenshots`, `Captured` (each with its `URL`, `Status`, `Header` and `Body`) and the `Values` scripts set.
+
+### Init Scripts
+
+An init script runs before the page's own, e.g. to set what the page reads when it starts. Register it with `browser.NewInitScript` and add it to a spec:
+
+```go spider.go
+// marks the cookie banner as answered before the page looks
+var consent = browser.NewInitScript("consent", `localStorage.setItem("consent", "accepted")`)
+
+var shopPage = browser.Steps().InitScript(consent).WaitFor(".product")
+```
+
+The spec carries only the script's name, so register it on every process that renders, e.g. as a package var. A name can be registered once.
 
 ## Driving a Page From Go
 
