@@ -1,0 +1,99 @@
+---
+title: "Captcha Solving"
+description: "Solve a reCAPTCHA in a render and report whether it passed"
+---
+
+This example solves the reCAPTCHA on [Google's demo page](https://www.google.com/recaptcha/api2/demo). The page is rendered in a browser, `captcha.Solve` gives the checkbox a token from your solver service, the form is sent and the demo says whether it took the token.
+
+**Key concepts demonstrated:**
+
+- Binding a solver service with `CAPTCHA_SOLVER`
+- Solving a captcha in a render with `captcha.Solve`
+- Reporting whether the answer worked with `captcha.Report`
+
+## settings.go
+
+```go settings.go
+import (
+    // registers cdp:// for DOWNLOADER_BROWSER
+    _ "github.com/tech-engine/goscrapy/browser/cdp"
+    // registers twocaptcha://, capsolver://, capmonster:// and anticaptcha:// for CAPTCHA_SOLVER
+    _ "github.com/tech-engine/goscrapy/captcha/tasks"
+)
+
+// Named downloaders, used with req.Downloader(name)
+// launches Chrome, or Edge on Windows, browser.Render sends requests to it
+const DOWNLOADER_BROWSER = "cdp://local"
+
+// Named solvers, used with captcha.SolveWith(ctx, p, name), captcha.Solve uses CAPTCHA_SOLVER
+// Default: none, set it in the environment to keep the key out of the code
+// Example: capsolver://?key=XXX
+const CAPTCHA_SOLVER = ""
+
+func init() {
+    var settings = map[string]string{
+        // ...
+        "DOWNLOADER_BROWSER": DOWNLOADER_BROWSER,
+        "CAPTCHA_SOLVER":     CAPTCHA_SOLVER,
+    }
+    // ...
+}
+```
+
+## spider.go
+
+```go spider.go expandable
+// the checkbox is in the page's markup, so Solve finds it without captcha.With. The form is then
+// sent and the demo says whether it took the token. A solve can take a minute, more than the
+// default 45s
+var demoPage = browser.Steps().
+    Run(captcha.Solve).
+    Click("#recaptcha-demo-submit").
+    WaitFor(".recaptcha-success, .recaptcha-error-message").
+    Timeout(2 * time.Minute)
+
+func (s *Spider) Open(ctx context.Context) {
+    req := s.Request(ctx).Url("https://www.google.com/recaptcha/api2/demo")
+    s.Parse(demoPage.Render(req), s.parse)
+}
+
+func (s *Spider) parse(ctx context.Context, resp core.IResponseReader) {
+    s.Logger().Infof("GET: %d %s", resp.StatusCode(), resp.Request().URL)
+
+    passed := resp.Css(".recaptcha-success").Get() != nil
+
+    if err := captcha.Report(ctx, resp, passed); err != nil {
+        s.Logger().Errorf("report: %v", err)
+    }
+
+    for _, solved := range captcha.SolvedFrom(resp) {
+        s.Yield(&Record{
+            Captcha: solved.Task.Kind(),
+            Passed:  passed,
+        })
+    }
+}
+```
+
+## record.go
+
+```go record.go
+type Record struct {
+    J       *Job   `json:"-" csv:"-"`
+    Captcha string `json:"captcha" csv:"captcha"`
+    Passed  bool   `json:"passed" csv:"passed"`
+}
+```
+
+## Running
+
+Chrome, or Edge on Windows, has to be installed, and you need a key from one of the solver services. Each run pays for a solve.
+
+```bash Terminal
+cd _examples/captcha_solving
+CAPTCHA_SOLVER="capsolver://?key=XXX" go run main.go
+```
+
+<Tip>
+  See [Captcha Solving](/advanced/captchas) for the solvers, the DSN options and plain HTTP.
+</Tip>

@@ -67,7 +67,8 @@
         "pages": [
           "concepts/signals",
           "advanced/telemetry",
-          "advanced/distributed"
+          "advanced/distributed",
+          "advanced/captchas"
         ]
       },
       {
@@ -78,6 +79,7 @@
           "examples/json-api",
           "examples/fingerprint-spoofing",
           "examples/js-rendering",
+          "examples/captcha-solving",
           "examples/google-finance",
           "examples/google-maps",
           "examples/signals",
