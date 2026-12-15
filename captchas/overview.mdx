@@ -83,12 +83,40 @@ A solver's errors wrap these, with the service's own message. The ones a retry w
 | `captcha.ErrUnsolvable` | Yes | The service couldn't solve it. |
 | `captcha.ErrBusy` | Yes | The service has no free worker right now. |
 
+## Stats
+
+`captcha.Stats()` counts the solves of each bound solver, by its name and the captcha's kind. A bound solver is one from `CAPTCHA_<NAME>` or `captcha.Bind`, one from `captcha.Open` used as is isn't counted. Add it to the [telemetry hub](/advanced/telemetry) and the [TUI](/examples/tui-dashboard) shows a row for each:
+
+```go base.go
+hub := ts.NewTelemetryHub(nil)
+hub.AddCollector(captcha.Stats())
+```
+
+```text
+captcha:
+  solver cloudflare_challenge: 3 solved, 0 failed, 0 solving, 0 waiting, avg 21.5s, 40 reused, 1 challenged again
+  solver turnstile: 12 solved, 1 failed, 2 solving, 0 waiting, avg 14.2s
+```
+
+Its snapshot is a `captcha.StatsSnapshot`, with a `captcha.SolverStats` for each solver and kind:
+
+| Field | Description |
+| :-- | :-- |
+| `Solved` | Solves the service answered. |
+| `Failed` | Solves that failed, e.g. out of time. One its request left, e.g. when the spider stops, isn't counted. |
+| `Solving` | Solves at the service right now. |
+| `Waiting` | Solves waiting for a `max_inflight` slot. |
+| `Took` | The time the solved ones took, the TUI shows the average. |
+| `Reused` | Requests [Clearance](/captchas/challenges) sent with the clearance it had, that weren't challenged. |
+| `Challenged` | Requests Clearance sent with a clearance, that were challenged anyway, e.g. once it expired. |
+
 ## Good Practice
 
 - Keep the key in the environment, not in the code.
 - A solve can take a minute, give a render a `Timeout` that leaves time for it.
 - Tell the service whether its answers worked with [reports](/captchas/renders#reports), where it takes them.
 - Cap the solves running at once with `max_inflight`.
+- Watch what your solves cost, and where they wait, with [Stats](#stats).
 - Try a spider without paying for solves with a [solver of your own](/captchas/custom#testing) bound in code.
 
 <Tip>
