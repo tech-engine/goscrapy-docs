@@ -80,6 +80,7 @@ A solver's errors wrap these, with the service's own message. The ones a retry w
 | `captcha.ErrBadKey` | No | The key is wrong, or can't be used from here. |
 | `captcha.ErrNoBalance` | No | The account has no balance left. |
 | `captcha.ErrInvalidTask` | No | The task misses something the service needs, e.g. the page's proxy, or the service refused it, e.g. for a wrong site key. |
+| `captcha.ErrProxy` | No | The service can't use the page's proxy, e.g. it refused the connection or its login is wrong. A retry would send the same proxy. |
 | `captcha.ErrUnsolvable` | Yes | The service couldn't solve it. |
 | `captcha.ErrBusy` | Yes | The service has no free worker right now. |
 
