@@ -234,3 +234,24 @@ The [Stats middleware](/middlewares/inbuilt#stats)'s collector you add yourself,
 ```go base.go
 hub.AddCollector(HttpStats)
 ```
+
+## Showing a Collector on the TUI
+
+The [TUI](/examples/tui-dashboard) draws a panel for any collector whose snapshot implements `stats.IRowsSnapshot`, titled with the collector's name. `Rows()` returns the labels and values to show, in that order. A snapshot without rows isn't drawn.
+
+```go pipeline.go
+func (s ItemStats) Rows() []ts.Row {
+    return []ts.Row{
+        {Label: "Saved", Value: fmt.Sprint(s.SavedItems)},
+    }
+}
+```
+
+The `DatabasePipeline` collector above then shows as:
+
+```text
+DatabasePipeline:
+  Saved: 140
+```
+
+Observers still get the `ItemStats` itself, so the JSON logger above reads its fields as before.

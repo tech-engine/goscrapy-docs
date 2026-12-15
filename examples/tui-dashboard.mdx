@@ -13,7 +13,7 @@ This example integrates GoScrapy's telemetry system with a Bubble Tea-based term
 - Wiring the `tui.Dashboard` as a telemetry observer
 - Starting the engine with `gos.StartWithTUI()` instead of `app.Start()`
 
-The dashboard also shows a **Lanes** panel with each lane's busy workers and queued requests, for downloaders with a [concurrency limit](/downloaders/overview#concurrency-limits), e.g. a browser.
+The dashboard also shows a **Lanes** panel with each lane's busy workers and queued requests, for downloaders with a [concurrency limit](/downloaders/overview#concurrency-limits), e.g. a browser. Any other collector gets a panel of its own once its snapshot has rows, see [Showing a Collector on the TUI](/advanced/telemetry#showing-a-collector-on-the-tui).
 
 ## main.go
 
