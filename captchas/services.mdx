@@ -1,0 +1,73 @@
+---
+title: "Services"
+description: "The captcha solving services GoScrapy supports and what each one solves"
+---
+
+GoScrapy has a built-in driver for four captcha solving services, all with the createTask API. GoScrapy isn't affiliated with any of them and doesn't recommend one over another. Pick by the captchas you need, their prices and their terms, and get an API key from the service.
+
+| Service | DSN | API docs |
+| :-- | :-- | :-- |
+| Anti-Captcha | `anticaptcha://?key=XXX` | [anti-captcha.com/apidoc](https://anti-captcha.com/apidoc) |
+| CapMonster Cloud | `capmonster://?key=XXX` | [docs.capmonster.cloud](https://docs.capmonster.cloud/) |
+| CapSolver | `capsolver://?key=XXX` | [docs.capsolver.com](https://docs.capsolver.com/) |
+| 2Captcha | `twocaptcha://?key=XXX` | [2captcha.com/api-docs](https://2captcha.com/api-docs) |
+
+Import the driver to register them:
+
+```go settings.go
+import _ "github.com/tech-engine/goscrapy/captcha/tasks"
+```
+
+## What Each Service Solves
+
+| Task | Anti-Captcha | CapMonster Cloud | CapSolver | 2Captcha |
+| :-- | :-- | :-- | :-- | :-- |
+| reCAPTCHA v2, Enterprise too | Yes | Yes | Yes | Yes |
+| reCAPTCHA v3, Enterprise too | Yes | Yes | Yes, without `MinScore` | Yes |
+| Turnstile | Yes | Yes | Yes, without `PageData` | Yes |
+| Image | Yes | Yes | Yes | Yes |
+| Cloudflare challenge | No | Yes | Yes | No |
+| AWS WAF | Yes | Yes | Yes | No |
+| hCaptcha | No | No | No | No |
+
+A task a service doesn't solve fails with `captcha.ErrUnsupported` before it's sent, so it costs nothing.
+
+## Reports
+
+A [report](/captchas/renders#reports) tells the service whether its answer worked.
+
+| | Anti-Captcha | CapMonster Cloud | CapSolver | 2Captcha |
+| :-- | :-- | :-- | :-- | :-- |
+| Answers that worked | reCAPTCHA | No | No | All |
+| Answers that didn't | reCAPTCHA, images | reCAPTCHA, Turnstile, images | No | All |
+
+`captcha.Report` leaves out what a service doesn't take.
+
+## Notes
+
+### reCAPTCHA v3 Scores
+
+`RecaptchaV3.MinScore` is the lowest score to accept, `0` leaves it to the service. Anti-Captcha and 2Captcha take `0.3`, `0.7` or `0.9`, so GoScrapy asks for the lowest of them that's at least `MinScore`. CapMonster Cloud takes `0.1` to `0.9`. CapSolver takes none, a task with a `MinScore` fails with `captcha.ErrUnsupported`, and so does a score over `0.9` with any service.
+
+### Cloudflare Challenges
+
+Both services solve through the page's proxy, always, see [Challenges](/captchas/challenges#requirements).
+
+- **CapMonster Cloud** needs the page and its user agent, and its docs require its own current Chrome user agent, from [capmonster.cloud/api/useragent/actual](https://capmonster.cloud/api/useragent/actual). Send your requests with it.
+- **CapSolver** gets the page and its user agent too.
+
+### AWS WAF
+
+- **Anti-Captcha** needs the key, iv and context from the page's `window.gokuProps`.
+- **CapMonster Cloud** needs the page's `challenge.js`.
+- **CapSolver** can do with the page's URL alone, the rest helps.
+
+GoScrapy reads all of them from the challenge page, a task missing what its service needs fails with `captcha.ErrInvalidTask` before it's sent.
+
+### Proxies
+
+With `proxy=true` the page's proxy goes along where the service's task takes one, so the captcha is solved from the page's IP. A task that takes none, or a solver without `proxy=true`, is solved from the service's own IPs.
+
+## Another Service
+
+A service with the createTask API needs a `tasks.Dialect`, any other a `captcha.Solver`, see [Your Own Solver](/captchas/custom).

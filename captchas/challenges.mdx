@@ -1,0 +1,81 @@
+---
+title: "Challenges"
+description: "Pass Cloudflare and AWS WAF challenges in plain HTTP with the Clearance middleware"
+---
+
+Cloudflare and AWS WAF can answer a request with a challenge instead of the page, one that runs checks in the browser and sets a cookie that lets it in. `captcha.Clearance` passes them in plain HTTP. It's a [middleware](/middlewares/overview) that spots a challenged response, has your service solve it for those cookies and sends the request again with them.
+
+```go settings.go
+var MIDDLEWARES = []middlewaremanager.Middleware{
+    captcha.Clearance(),
+    middlewares.Retry(),
+    middlewares.MultiCookieJar,
+}
+```
+
+Add it first, so it runs inside `Retry`. A [Cloudflare challenge](/captchas/services#what-each-service-solves) needs CapMonster Cloud or CapSolver, an AWS WAF one any service but 2Captcha.
+
+## How It Works
+
+1. A response is challenged when it has Cloudflare's `cf-mitigated: challenge` header, or AWS WAF's `x-amzn-waf-action` header. Clearance reads the task from the challenge page, a `captcha.CloudflareChallenge` or a `captcha.AWSWAF`.
+2. The service solves it and answers its cookies, `cf_clearance` or `aws-waf-token`, and the user agent it solved with when it says.
+3. Clearance sends the request again with the cookies and the service's user agent, else the request's own. The page comes back to your callback as if it was never challenged.
+
+Later requests with the same downloader, cookie jar, proxy and host make a session. They're sent with its cookies and user agent, so they aren't challenged again until the cookies expire, then the next challenge is solved anew.
+
+## Requirements
+
+<Warning>
+  A Cloudflare clearance only works from the IP it was solved from. The service solves through your proxy, so the proxy has to give the service's connection the same IP as yours.
+</Warning>
+
+- **A proxy with one IP, for Cloudflare.** Set it with `req.Proxy`, a static proxy or a sticky session. A rotating proxy, or one whose sticky session follows your own connection, gets the cookie refused. Without a proxy the request fails at once, before anything is paid for.
+- **The user agent the service solved with.** Clearance sends it for you. A service may want a particular one, see [Services](/captchas/services#cloudflare-challenges).
+- **A GET that accepts `text/html`, for AWS WAF.** AWS sends its challenge page to those only, and the page holds what Anti-Captcha and CapMonster Cloud need. Its token isn't documented as tied to an IP, so an AWS WAF task sends the proxy only with `proxy=true`.
+
+Clearance works with any downloader. A site with stricter bot rules may also check that the TLS fingerprint matches the user agent, then send with the [AzureTLS downloader](/downloaders/azuretls).
+
+```go spider.go
+func (s *Spider) Open(ctx context.Context) {
+    req := s.Request(ctx).
+        Url("https://example.com/").
+        Proxy("http://user:pass@sticky.example.com:8000").
+        SetHeader("User-Agent", userAgent)
+
+    s.Parse(req, s.parse)
+}
+```
+
+## Options
+
+`captcha.Clearance` takes `captcha.ClearanceOpts`, a field left empty keeps its default:
+
+```go settings.go
+captcha.Clearance(captcha.ClearanceOpts{
+    SolveTimeout: 3 * time.Minute,
+})
+```
+
+| Field | Default | Description |
+| :-- | :-- | :-- |
+| `Solver` | `solver` | The name of the solver to use. |
+| `SolveTimeout` | `2m` | How long a solve can take. |
+| `Cooldown` | `1m` | After a failed clearance, how long the session's challenged requests fail without paying for another solve. |
+| `SessionIdle` | `30m` | A session unused this long is dropped. |
+
+## Failures
+
+A session runs one solve at a time, its other challenged requests wait for it and then use its cookies. When the solve fails, or the request is still challenged with the cookies, the request fails without a retry, and so do the session's challenged requests for the `Cooldown`, so a site that keeps refusing doesn't cost a solve per request.
+
+Clearance leaves renders alone, a browser runs the challenge itself. It also leaves a request whose body can't be sent again, the challenge comes back to your callback as it is.
+
+## Handling a Challenge Yourself
+
+`captcha.FindChallenge(resp)` returns any response's challenge, `nil` for none. Its solution's `Cookies` pass it when sent with its `UserAgent`, or the request's when that's empty, through the same proxy:
+
+```go spider.go
+if t := captcha.FindChallenge(resp); t != nil {
+    sol, err := solver.Solve(ctx, t)
+    // send sol.Cookies with the user agent, through the same proxy
+}
+```

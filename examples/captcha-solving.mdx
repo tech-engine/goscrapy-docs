@@ -1,15 +1,37 @@
 ---
 title: "Captcha Solving"
-description: "Solve a reCAPTCHA in a render and report whether it passed"
+description: "Every way to solve a captcha, one scenario at a time"
 ---
 
-This example solves the reCAPTCHA on [Google's demo page](https://www.google.com/recaptcha/api2/demo). The page is rendered in a browser, `captcha.Solve` gives the checkbox a token from your solver service, the form is sent and the demo says whether it took the token.
+This example is one project with a scenario for each way GoScrapy solves captchas. Each scenario runs against a public demo page and keeps whether the captcha passed.
+
+| Scenario | Captcha | How |
+| :-- | :-- | :-- |
+| `recaptcha-v2` | reCAPTCHA v2 checkbox | `captcha.Solve` in a render |
+| `recaptcha-v3` | reCAPTCHA v3, set up in the page's JavaScript | `captcha.With` and `captcha.Solve` in a render |
+| `turnstile` | Turnstile on a login form | `captcha.Solve` in a render, between steps |
+| `plain-http` | reCAPTCHA v2 without a browser | `captcha.Find`, the solver, then a form POST |
+| `image` | An image captcha | A `captcha.Image` task |
+| `cloudflare` | A Cloudflare challenge | The `captcha.Clearance` middleware |
 
 **Key concepts demonstrated:**
 
 - Binding a solver service with `CAPTCHA_SOLVER`
-- Solving a captcha in a render with `captcha.Solve`
-- Reporting whether the answer worked with `captcha.Report`
+- Solving in a render, with and without `captcha.With`
+- Solving in plain HTTP with `captcha.Find` and `captcha.Get`
+- Passing a challenge with `captcha.Clearance`
+- Reporting whether the answers worked
+
+## Running
+
+You need an API key from one of the [supported services](/captchas/services), and for the render scenarios Chrome, or Edge on Windows. A scenario pays for its solves, except when the captcha passes by itself.
+
+```bash Terminal
+cd _examples/captcha_solving
+CAPTCHA_SOLVER="<scheme>://?key=XXX" go run . recaptcha-v2
+```
+
+Run `go run .` for the list of scenarios. The results go to `itstimeitsnowornever.csv`.
 
 ## settings.go
 
@@ -17,7 +39,8 @@ This example solves the reCAPTCHA on [Google's demo page](https://www.google.com
 import (
     // registers cdp:// for DOWNLOADER_BROWSER
     _ "github.com/tech-engine/goscrapy/browser/cdp"
-    // registers twocaptcha://, capsolver://, capmonster:// and anticaptcha:// for CAPTCHA_SOLVER
+    "github.com/tech-engine/goscrapy/captcha"
+    // registers anticaptcha://, capmonster://, capsolver:// and twocaptcha:// for CAPTCHA_SOLVER
     _ "github.com/tech-engine/goscrapy/captcha/tasks"
 )
 
@@ -27,73 +50,173 @@ const DOWNLOADER_BROWSER = "cdp://local"
 
 // Named solvers, used with captcha.SolveWith(ctx, p, name), captcha.Solve uses CAPTCHA_SOLVER
 // Default: none, set it in the environment to keep the key out of the code
-// Example: capsolver://?key=XXX
+// Example: <service>://?key=XXX, the services are listed in the docs
 const CAPTCHA_SOLVER = ""
 
-func init() {
-    var settings = map[string]string{
-        // ...
-        "DOWNLOADER_BROWSER": DOWNLOADER_BROWSER,
-        "CAPTCHA_SOLVER":     CAPTCHA_SOLVER,
-    }
-    // ...
+var MIDDLEWARES = []middlewaremanager.Middleware{
+    // passes Cloudflare and AWS WAF challenges in plain HTTP, first so it runs inside Retry
+    captcha.Clearance(),
+    middlewares.Retry(),
+    middlewares.MultiCookieJar,
 }
 ```
 
 ## spider.go
 
+`Open` runs the scenario `main` was given. `reported` tells the services whether a render's answers worked, see [Reports](/captchas/renders#reports).
+
 ```go spider.go expandable
-// the checkbox is in the page's markup, so Solve finds it without captcha.With. The form is then
-// sent and the demo says whether it took the token. A solve can take a minute, more than the
-// default 45s
-var demoPage = browser.Steps().
+var scenarios = map[string]func(*Spider, context.Context){
+    "recaptcha-v2": (*Spider).recaptchaV2,
+    "recaptcha-v3": (*Spider).recaptchaV3,
+    "turnstile":    (*Spider).turnstile,
+    "plain-http":   (*Spider).plainHTTP,
+    "image":        (*Spider).image,
+    "cloudflare":   (*Spider).cloudflare,
+}
+
+func (s *Spider) Open(ctx context.Context) {
+    scenarios[s.scenario](s, ctx)
+}
+
+func (s *Spider) reported(ctx context.Context, resp core.IResponseReader, passed bool) {
+    if err := captcha.Report(ctx, resp, passed); err != nil {
+        s.Logger().Errorf("report: %v", err)
+    }
+
+    solved := captcha.SolvedFrom(resp)
+    if len(solved) == 0 {
+        s.Logger().Infof("%s: the captcha passed by itself, nothing was solved", s.scenario)
+    }
+
+    for _, sol := range solved {
+        s.keep(sol.Task.Kind(), passed)
+    }
+}
+```
+
+## reCAPTCHA v2
+
+[Google's demo](https://www.google.com/recaptcha/api2/demo) has the checkbox in its markup, so `Solve` finds it on its own. The form is then sent and the demo says whether it took the token.
+
+```go recaptcha_v2.go
+var recaptchaV2Page = browser.Steps().
     Run(captcha.Solve).
     Click("#recaptcha-demo-submit").
     WaitFor(".recaptcha-success, .recaptcha-error-message").
     Timeout(2 * time.Minute)
 
-func (s *Spider) Open(ctx context.Context) {
-    req := s.Request(ctx).Url("https://www.google.com/recaptcha/api2/demo")
-    s.Parse(demoPage.Render(req), s.parse)
-}
-
-func (s *Spider) parse(ctx context.Context, resp core.IResponseReader) {
-    s.Logger().Infof("GET: %d %s", resp.StatusCode(), resp.Request().URL)
-
-    passed := resp.Css(".recaptcha-success").Get() != nil
-
-    if err := captcha.Report(ctx, resp, passed); err != nil {
-        s.Logger().Errorf("report: %v", err)
-    }
-
-    for _, solved := range captcha.SolvedFrom(resp) {
-        s.Yield(&Record{
-            Captcha: solved.Task.Kind(),
-            Passed:  passed,
-        })
-    }
+func (s *Spider) parseRecaptchaV2(ctx context.Context, resp core.IResponseReader) {
+    s.reported(ctx, resp, resp.Css(".recaptcha-success").Get() != nil)
 }
 ```
 
-## record.go
+## reCAPTCHA v3
 
-```go record.go
-type Record struct {
-    J       *Job   `json:"-" csv:"-"`
-    Captcha string `json:"captcha" csv:"captcha"`
-    Passed  bool   `json:"passed" csv:"passed"`
+reCAPTCHA v3 has no widget in the markup, the [demo page](https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php) asks for a token in its own JavaScript. `captcha.With` hooks it, so the page waits for `Solve` to answer. The demo then shows what its backend got from Google, the score too.
+
+```go recaptcha_v3.go
+var recaptchaV3Page = captcha.With(browser.Steps()).
+    Run(captcha.Solve).
+    WaitFor(".step3:not(.hidden)").
+    Timeout(2 * time.Minute)
+```
+
+## Turnstile
+
+A [login form](https://www.scrapingcourse.com/login/cf-turnstile) with Turnstile. The steps fill it in, `Solve` answers the widget, and the login lands on the dashboard. A real browser often passes Turnstile by itself, then `Solve` leaves it and nothing is paid for.
+
+```go turnstile.go
+var turnstilePage = browser.Steps().
+    Type("#email", "admin@example.com").
+    Type("#password", "password").
+    Run(captcha.Solve).
+    Click("#submit-button").
+    WaitIdle().
+    Timeout(2 * time.Minute)
+
+func (s *Spider) parseTurnstile(ctx context.Context, resp core.IResponseReader) {
+    // a render's request holds the page's final url
+    s.reported(ctx, resp, resp.Request().URL.Path == "/dashboard")
 }
 ```
 
-## Running
+## Plain HTTP
 
-Chrome, or Edge on Windows, has to be installed, and you need a key from one of the solver services. Each run pays for a solve.
+The reCAPTCHA v2 demo without a browser. `captcha.Find` reads the widget from the markup, the solver answers its task, and the token is posted in the field the widget names. `captcha.Report` reads renders only, so the solve is reported through `captcha.Reporter`, see [Plain HTTP](/captchas/plain-http#reports).
+
+```go plain_http.go expandable
+func (s *Spider) solveForm(ctx context.Context, resp core.IResponseReader) {
+    widgets := captcha.Find(resp)
+    if len(widgets) == 0 || len(widgets[0].Fields) == 0 {
+        s.Logger().Errorf("plain-http: no captcha with a form field on the page")
+        return
+    }
+
+    solved, err := solve(ctx, widgets[0].Task)
+    if err != nil {
+        s.Logger().Errorf("plain-http: %v", err)
+        return
+    }
+
+    form := url.Values{}
+    form.Set(widgets[0].Fields[0], solved.Solution.Token)
+
+    req := s.Request(ctx).
+        Url(recaptchaDemo).
+        Method(http.MethodPost).
+        SetHeader("Content-Type", "application/x-www-form-urlencoded").
+        Body(form.Encode()).
+        Meta("solved", solved)
+
+    s.Parse(req, s.parseForm)
+}
+```
+
+## Image
+
+An image captcha has no widget to find. The spider fetches the image and sends its bytes as a `captcha.Image`. The image is the example's own `captcha.png`, so its text is known and the answer can be checked.
+
+```go image.go
+func (s *Spider) solveImage(ctx context.Context, resp core.IResponseReader) {
+    solved, err := solve(ctx, captcha.Image{
+        Body: resp.Bytes(),
+    })
+    if err != nil {
+        s.Logger().Errorf("image: %v", err)
+        return
+    }
+
+    s.Logger().Infof("image: the solver read %q", solved.Solution.Text)
+    s.reportedPlain(ctx, solved, strings.EqualFold(solved.Solution.Text, imageText))
+}
+```
+
+## Cloudflare
+
+A [page behind a Cloudflare challenge](https://www.scrapingcourse.com/cloudflare-challenge), in plain HTTP. `captcha.Clearance` sees the challenge, has the service solve it through the request's proxy and sends the request again with the cookie. The callback gets the page as if it was never challenged. It needs a service that solves Cloudflare challenges and a proxy with one IP, see [Challenges](/captchas/challenges#requirements).
+
+```go cloudflare.go
+func (s *Spider) cloudflare(ctx context.Context) {
+    proxy := os.Getenv("PROXY")
+    if proxy == "" {
+        s.Logger().Errorf("cloudflare: set PROXY to a static or sticky proxy, e.g. http://user:pass@host:port")
+        return
+    }
+
+    req := s.Request(ctx).
+        Url("https://www.scrapingcourse.com/cloudflare-challenge").
+        Proxy(proxy).
+        SetHeader("User-Agent", cmp.Or(os.Getenv("USER_AGENT"), userAgent))
+
+    s.Parse(req, s.parseCloudflare)
+}
+```
 
 ```bash Terminal
-cd _examples/captcha_solving
-CAPTCHA_SOLVER="capsolver://?key=XXX" go run main.go
+CAPTCHA_SOLVER="<scheme>://?key=XXX" PROXY="http://user:pass@host:port" go run . cloudflare
 ```
 
 <Tip>
-  See [Captcha Solving](/advanced/captchas) for the solvers, the DSN options and plain HTTP.
+  See [Captcha Solving](/captchas/overview) for the services, the DSN options and everything above in depth.
 </Tip>

@@ -1,0 +1,86 @@
+---
+title: "Plain HTTP"
+description: "Solve captchas without a browser, and image captchas"
+---
+
+Without a browser the spider sends the answer itself. A solve in a callback holds one of the engine's result handlers, `ENGINE_RESULT_HANDLERS`, until the answer comes.
+
+## Captcha Widgets
+
+`captcha.Find(resp)` reads the captchas from any response's markup, as their vendors document it. Solve one and post its token in the form field the widget names:
+
+```go spider.go expandable
+func (s *Spider) parse(ctx context.Context, resp core.IResponseReader) {
+    widgets := captcha.Find(resp)
+    if len(widgets) == 0 || len(widgets[0].Fields) == 0 {
+        return
+    }
+
+    solver, err := captcha.Get("solver")
+    if err != nil {
+        s.Logger().Errorf("solver: %v", err)
+        return
+    }
+
+    sol, err := solver.Solve(ctx, widgets[0].Task)
+    if err != nil {
+        s.Logger().Errorf("solve: %v", err)
+        return
+    }
+
+    form := url.Values{}
+    form.Set(widgets[0].Fields[0], sol.Token)
+    // and the form's other fields
+
+    req := s.Request(ctx).Url(resp.Request().URL).
+        Method("POST").
+        SetHeader("Content-Type", "application/x-www-form-urlencoded").
+        Body(form.Encode())
+
+    s.Parse(req, s.parseResult)
+}
+```
+
+A `Widget` holds its `Task`, the form `Fields` the page posts the token in, and the `Callback` the page takes it in. `Find` reads the markup only, a captcha the page sets up in its own JavaScript needs a [render](/captchas/renders#captchas-set-up-in-javascript).
+
+## Image Captchas
+
+An image captcha has no widget to find, e.g. an `<img>` next to a text field. Fetch the image and send its bytes as a `captcha.Image`, the text the solver reads goes in the field:
+
+```go spider.go
+func (s *Spider) parseImage(ctx context.Context, resp core.IResponseReader) {
+    solver, err := captcha.Get("solver")
+    if err != nil {
+        s.Logger().Errorf("solver: %v", err)
+        return
+    }
+
+    sol, err := solver.Solve(ctx, captcha.Image{
+        Body: resp.Bytes(),
+    })
+    if err != nil {
+        s.Logger().Errorf("solve: %v", err)
+        return
+    }
+
+    s.Logger().Infof("the image reads %q", sol.Text)
+}
+```
+
+## Reports
+
+`captcha.Report` reads renders only. For a solve of your own, a solver that takes reports is a `captcha.Reporter`:
+
+```go spider.go
+if r, ok := solver.(captcha.Reporter); ok {
+    if err := r.Report(ctx, task, sol, worked); err != nil && !errors.Is(err, captcha.ErrUnsupported) {
+        s.Logger().Errorf("report: %v", err)
+    }
+}
+```
+
+A service that doesn't take the report answers `captcha.ErrUnsupported`, see [Services](/captchas/services#reports).
+
+## Challenges
+
+Cloudflare and AWS WAF challenges are passed with cookies, not a form, see [Challenges](/captchas/challenges).

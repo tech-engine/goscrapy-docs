@@ -1,0 +1,96 @@
+---
+title: "Overview"
+description: "Solve captchas and pass bot challenges with a captcha solving service"
+---
+
+Some pages put a captcha or a bot challenge in front of their content. GoScrapy can send it to a captcha solving service, a third party you have an account and an API key with, and carry on with the answer. Captcha solving lives in modules of its own, so GoScrapy doesn't depend on it unless you use it:
+
+```bash Terminal
+go get github.com/tech-engine/goscrapy/captcha github.com/tech-engine/goscrapy/captcha/tasks
+```
+
+`captcha` finds captchas and challenges and gives pages their answers. `captcha/tasks` is the driver for the [supported services](/captchas/services).
+
+## How It Works
+
+1. GoScrapy finds the captcha in the page's markup, in the JavaScript the page runs, or in the headers of a challenge, and makes a task of it, e.g. a `captcha.RecaptchaV2` with the page's site key.
+2. The solver sends the task to your service and waits for its answer, usually from a few seconds to a minute.
+3. GoScrapy gives the page the answer: a token in its form field or callback, the text of an image, or the cookies that pass a challenge.
+
+Each solve is billed to your account with the service, so GoScrapy only solves when it has to. A widget that passes by itself is left alone, a task the service doesn't take fails before it's sent, and a request that still fails after its solve isn't retried into another one.
+
+## Binding a Solver
+
+Import the driver in `settings.go` and point `CAPTCHA_SOLVER` at your service, like a [downloader](/downloaders/overview):
+
+```go settings.go
+// registers anticaptcha://, capmonster://, capsolver:// and twocaptcha://
+import _ "github.com/tech-engine/goscrapy/captcha/tasks"
+
+// Default: none, set it in the environment to keep the key out of the code
+const CAPTCHA_SOLVER = ""
+```
+
+and add `"CAPTCHA_SOLVER": CAPTCHA_SOLVER` to the settings map in `init`. Setting it in the environment keeps your key out of the code, with your service's scheme from [Services](/captchas/services):
+
+```bash Terminal
+CAPTCHA_SOLVER="<scheme>://?key=XXX" go run .
+```
+
+`captcha.Solve` and `captcha.Clearance` use the solver named `solver`, it's opened from `CAPTCHA_SOLVER` on first use. Any `CAPTCHA_<NAME>` binds another name, e.g. `captcha.Get("backup")` opens `CAPTCHA_BACKUP`. To bind one in code, e.g. a solver of your own, use `captcha.Bind(name, s)`, a name bound in code wins over the environment.
+
+| Option | Default | Description |
+| :-- | :-- | :-- |
+| `key` | | Your API key with the service, required. |
+| `proxy` | `false` | Sends the page's proxy along where the service's task takes one, so the captcha is solved from the page's IP. A Cloudflare challenge always sends it. |
+| `max_inflight` | `0` | Solves running at once, `0` for no limit. |
+
+A host sends the calls there instead of the service's own API, e.g. `<scheme>://api.example.com?key=XXX`.
+
+## Choosing How to Solve
+
+| The captcha | Use | See |
+| :-- | :-- | :-- |
+| In a page rendered in a browser | `captcha.Solve` as a step of the render | [Solving in a Render](/captchas/renders) |
+| In a page fetched with plain HTTP | `captcha.Find`, then the solver | [Plain HTTP](/captchas/plain-http) |
+| An image with no widget around it | A `captcha.Image` task | [Image Captchas](/captchas/plain-http#image-captchas) |
+| A Cloudflare or AWS WAF challenge | The `captcha.Clearance` middleware | [Challenges](/captchas/challenges) |
+
+## Supported Captchas
+
+| Task | Captcha | Answer |
+| :-- | :-- | :-- |
+| `captcha.RecaptchaV2` | reCAPTCHA's checkbox or invisible widget, Enterprise too | A token |
+| `captcha.RecaptchaV3` | reCAPTCHA v3, Enterprise too | A token |
+| `captcha.Turnstile` | Cloudflare Turnstile | A token |
+| `captcha.Image` | An image whose text the solver reads | The text |
+| `captcha.CloudflareChallenge` | Cloudflare's challenge page | A `cf_clearance` cookie |
+| `captcha.AWSWAF` | An AWS WAF challenge or captcha | An `aws-waf-token` cookie |
+| `captcha.Hcaptcha` | hCaptcha | None of the built-in services solve it, it needs a [solver of your own](/captchas/custom) |
+
+[Services](/captchas/services#what-each-service-solves) lists which service solves which.
+
+## Errors
+
+A solver's errors wrap these, with the service's own message. The ones a retry won't fix aren't retried.
+
+| Error | Retried | Description |
+| :-- | :-- | :-- |
+| `captcha.ErrUnsupported` | No | The solver doesn't take the task, it isn't sent. |
+| `captcha.ErrBadKey` | No | The key is wrong, or can't be used from here. |
+| `captcha.ErrNoBalance` | No | The account has no balance left. |
+| `captcha.ErrInvalidTask` | No | The task misses something the service needs, e.g. the page's proxy, or the service refused it, e.g. for a wrong site key. |
+| `captcha.ErrUnsolvable` | Yes | The service couldn't solve it. |
+| `captcha.ErrBusy` | Yes | The service has no free worker right now. |
+
+## Good Practice
+
+- Keep the key in the environment, not in the code.
+- A solve can take a minute, give a render a `Timeout` that leaves time for it.
+- Tell the service whether its answers worked with [reports](/captchas/renders#reports), where it takes them.
+- Cap the solves running at once with `max_inflight`.
+- Try a spider without paying for solves with a [solver of your own](/captchas/custom#testing) bound in code.
+
+<Tip>
+  The [Captcha Solving example](/examples/captcha-solving) has a scenario for each way to solve.
+</Tip>

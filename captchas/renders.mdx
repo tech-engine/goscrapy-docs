@@ -1,0 +1,94 @@
+---
+title: "Solving in a Render"
+description: "Solve the captchas of a page rendered in a browser"
+---
+
+In a [render](/downloaders/browser) `captcha.Solve` does it all. It's a script for [`Run`](/downloaders/browser#driving-a-page-from-go) that waits for a captcha on the page, gets its token from the solver and gives it to the page the way the page takes it, in its form fields or its callback:
+
+```go spider.go
+var searchPage = browser.Steps().
+    Run(captcha.Solve).
+    Click("#search").
+    WaitFor(".results, .error").
+    Timeout(2 * time.Minute)
+
+func (s *Spider) Open(ctx context.Context) {
+    req := s.Request(ctx).Url("https://example.com/search")
+    s.Parse(searchPage.Render(req), s.parse)
+}
+```
+
+A solve can take a minute, so give the render a `Timeout` that leaves time for it. A render that runs out of time while solving isn't retried, a retry would run out the same way. A widget that passes by itself, as Turnstile often does in a real browser, is left as it is and nothing is paid for.
+
+`Solve` finds the reCAPTCHA v2, Turnstile and hCaptcha widgets in the page's markup, as their vendors document it, and solves them all at once. A widget its solver doesn't take fails the render with `captcha.ErrUnsupported`, before anything is sent.
+
+## Captchas Set Up in JavaScript
+
+A page can also set up its captcha in its own JavaScript, e.g. reCAPTCHA v3 has no widget in the markup, the page asks for a token when it needs one. `captcha.With` hooks the widgets' JavaScript API in the renders of a spec, so `Solve` finds those too:
+
+```go spider.go
+var loginPage = captcha.With(browser.Steps()).
+    Type("#user", "me").
+    Click("#login").
+    Run(captcha.Solve).
+    WaitFor(".account").
+    Timeout(2 * time.Minute)
+```
+
+The page then waits for `Solve` to give each token it asks for, so `Solve` goes after the step that makes it ask, here the click. Without `captcha.With` such a page fails with an error that names it.
+
+## Reports
+
+`Solve` keeps what it answered in the render's result. Once the callback sees the page behind the captcha, `captcha.Report` tells the services whether their answers worked:
+
+```go spider.go
+func (s *Spider) parse(ctx context.Context, resp core.IResponseReader) {
+    ok := resp.Css(".results").Get() != nil
+    if err := captcha.Report(ctx, resp, ok); err != nil {
+        s.Logger().Errorf("report: %v", err)
+    }
+}
+```
+
+What a service doesn't take is left out, see [Services](/captchas/services#reports). `captcha.SolvedFrom(resp)` returns what the render's last `Solve` answered, each with its task, solution and the solver's name.
+
+## Another Solver
+
+`captcha.SolveWith(ctx, p, name)` solves with the solver bound under another name, from a `Run` func of your own:
+
+```go spider.go
+func solveWithBackup(ctx context.Context, p *browser.Page) error {
+    return captcha.SolveWith(ctx, p, "backup")
+}
+
+var page = browser.Steps().Run(solveWithBackup).Timeout(2 * time.Minute)
+```
+
+## Pages Solve Can't Handle
+
+For a page `Solve` can't handle on its own, `captcha.FindPage(ctx, p)` returns the captchas waiting for a token, and `captcha.Answer(p, w, token)` gives one its token the way the page takes it. A script of your own can find, solve and answer them:
+
+```go spider.go expandable
+func solveFirst(ctx context.Context, p *browser.Page) error {
+    widgets, err := captcha.FindPage(ctx, p)
+    if err != nil || len(widgets) == 0 {
+        return err
+    }
+
+    solver, err := captcha.Get("solver")
+    if err != nil {
+        return err
+    }
+
+    sol, err := solver.Solve(ctx, widgets[0].Task)
+    if err != nil {
+        return err
+    }
+
+    return captcha.Answer(p, widgets[0], sol.Token)
+}
+```
+
+## Challenge Pages
+
+A Cloudflare or AWS WAF challenge page runs its checks in the browser, which often passes them by itself. [`captcha.Clearance`](/captchas/challenges) leaves renders alone, it's for plain HTTP.

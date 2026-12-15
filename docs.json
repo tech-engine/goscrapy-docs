@@ -67,8 +67,18 @@
         "pages": [
           "concepts/signals",
           "advanced/telemetry",
-          "advanced/distributed",
-          "advanced/captchas"
+          "advanced/distributed"
+        ]
+      },
+      {
+        "group": "Captcha Solving",
+        "pages": [
+          "captchas/overview",
+          "captchas/services",
+          "captchas/renders",
+          "captchas/plain-http",
+          "captchas/challenges",
+          "captchas/custom"
         ]
       },
       {
@@ -89,6 +99,12 @@
       }
     ]
   },
+  "redirects": [
+    {
+      "source": "/advanced/captchas",
+      "destination": "/captchas/overview"
+    }
+  ],
   "logo": {
     "light": "/logo/light.svg",
     "dark": "/logo/dark.svg"

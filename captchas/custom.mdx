@@ -1,0 +1,55 @@
+---
+title: "Your Own Solver"
+description: "Add another service, your own captchas, and test spiders without paying for solves"
+---
+
+## A Solver
+
+A solver implements `captcha.Solver`, and `captcha.Reporter` if its service takes reports:
+
+```go Solver interface
+type Solver interface {
+    Solve(ctx context.Context, t Task) (Solution, error)
+}
+
+type Reporter interface {
+    Report(ctx context.Context, t Task, s Solution, ok bool) error
+}
+```
+
+`Solve` returns `captcha.ErrUnsupported` for a task it doesn't take, and wraps its service's errors with the [ones GoScrapy knows](/captchas/overview#errors). Register it under a DSN scheme from `init` with `captcha.Register(scheme, newSolver)`, so `CAPTCHA_SOLVER` can name it, or bind it in code with `captcha.Bind(name, s)`.
+
+## A Service with the createTask API
+
+A service that shares the createTask API needs only a `tasks.Dialect`: its API host, its task for each captcha, how it answers, its error codes, how often to poll and its report methods. Register it with `tasks.Register(scheme, d)` from `init`, the driver does the calls, the polling and the reports.
+
+## A Captcha of Your Own
+
+A captcha GoScrapy doesn't have a task for is a type with a `Kind() string` method. Your solver takes it and puts its answer in `Solution.Answer`.
+
+## Testing
+
+`captchatest.Run(t, dsn)` checks a solver against what GoScrapy relies on, without reaching its service:
+
+```go solver_test.go
+func TestConformance(t *testing.T) {
+    captchatest.Run(t, "myservice://?key=made-up-key")
+}
+```
+
+To try a spider without paying for solves, bind a solver of your own under `solver` that answers at once, e.g. in `main` before the spider starts. The page won't take its token, but the spider runs the whole way:
+
+```go main.go
+type fake struct{}
+
+func (fake) Solve(ctx context.Context, t captcha.Task) (captcha.Solution, error) {
+    return captcha.Solution{
+        Token: "made-up",
+    }, nil
+}
+
+func main() {
+    captcha.Bind("solver", fake{})
+    // start the spider
+}
+```
