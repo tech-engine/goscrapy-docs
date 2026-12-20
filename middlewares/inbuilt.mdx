@@ -29,6 +29,40 @@ Maintains separate cookie sessions. It automatically uses the `CookieJarKey` set
 cookieMiddleware := middlewares.MultiCookieJar
 ```
 
+## PersistentCookieJar
+
+`MultiCookieJar` with the jars kept between runs, so a login lasts. Use it in place of `MultiCookieJar`:
+
+```go settings.go
+var MIDDLEWARES = []middlewaremanager.Middleware{
+    middlewares.Retry(),
+    middlewares.PersistentCookieJar(middlewares.NewFileCookieStore("cookies")),
+}
+```
+
+A jar is loaded on its first request, then saved every minute while it changes and when the app stops. `NewFileCookieStore` keeps each jar in a JSON file, e.g. `cookies/acc1.json` for `req.CookieJar("acc1")` and `cookies/_default.json` for requests without one. On Unix only you can read them.
+
+```go settings.go
+middlewares.PersistentCookieJar(store, middlewares.CookieJarOpts{
+    SaveEvery:   -1,   // only when the app stops
+    DropSession: true, // drops cookies without an expiry, as a browser does when it exits
+})
+```
+
+A jar that fails to load fails its requests and isn't saved, so what the store holds isn't overwritten. Processes sharing a store overwrite each other's saves of a jar. To keep jars somewhere else, e.g. in Redis, implement `ICookieStore`:
+
+```go
+type ICookieStore interface {
+    // Load returns what Save stored for jar, nil when nothing was
+    Load(ctx context.Context, jar string) ([]byte, error)
+    Save(ctx context.Context, jar string, data []byte) error
+}
+```
+
+<Warning>
+  The files hold your logins, keep them out of version control.
+</Warning>
+
 ## Stats
 
 Records requests, bytes, latency and status codes in a `StatsCollector`, e.g. for the [TUI dashboard](/examples/tui-dashboard).
