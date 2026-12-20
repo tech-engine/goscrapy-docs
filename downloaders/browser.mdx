@@ -173,9 +173,35 @@ A method needs its spider, so build its spec in `New`, e.g. `spider.listPage = b
 
 ## Sessions and Cookies
 
-`req.Proxy` works per request. Without a `CookieJar` each render gets a browser context of its own, so cookies don't carry over.
+`req.Proxy` works per request. Without a `CookieJar` each render gets a browser context of its own, so its storage doesn't carry over.
 
-Requests with the same `CookieJar` and proxy share a session instead, a context whose cookies and storage last between renders, so a login done in the browser carries over. The browser's cookies also come back as `Set-Cookie`, so with `middlewares.MultiCookieJar` plain requests in that jar send them too.
+Requests with the same `CookieJar` and proxy share a session instead, a context whose cookies and storage last between renders, so a login done in the browser carries over.
+
+With a cookie jar middleware, `MultiCookieJar` or [PersistentCookieJar](/middlewares/inbuilt#persistentcookiejar), the jar and the browser stay in step. A render gets the jar's cookies with their attributes, and the jar gets what the page set or deleted. So plain requests and renders in one jar share a login, whichever of them logged in.
+
+## Browser Profiles
+
+A profile keeps a browser's state between runs, its cookies, local storage and the rest, as Chrome keeps yours:
+
+```go settings.go
+const DOWNLOADER_ACC1 = "cdp://local?user_data_dir=/profiles/acc1"
+```
+
+Add it to the settings map like `DOWNLOADER_BROWSER`, and renders with `req.Downloader("acc1")` render in the profile, not in contexts of their own. To log in by hand once, add `headless=false&page_timeout=10m`, render the login page with a step that waits for what you see once logged in, e.g. `WaitFor(".account")`, and log in in the window.
+
+A profile's browser takes one cookie jar, the first render's, and its pages use the browser's proxy, set with `proxy=`. A render with another jar or another `req.Proxy` fails, so use a downloader per account. `max_sessions` and `session_idle` don't apply.
+
+The profile and the jar stay in step, also across runs with `PersistentCookieJar`:
+
+- A cookie the jar loaded from its store and hasn't changed: the profile's copy wins, so a login the profile kept beats an older saved one.
+- A cookie this run changed: the jar's copy goes in.
+- A cookie deleted on either side is deleted on both.
+
+Chrome writes the profile when the browser closes, at the end of the run or with `retire_after`, and the next browser starts once it has. When a browser crashes, it may lose its last changes, so the next one gets the jar's cookies again.
+
+<Warning>
+  Use a dir of its own for a profile. Chrome doesn't allow automation on the dir of the Chrome you use, and two browsers can't use one dir at once.
+</Warning>
 
 ## Methods and Bodies
 
@@ -197,6 +223,8 @@ s.Parse(browser.Render(req), s.parse)
 | DSN | Description |
 | :-- | :-- |
 | `cdp://local` | Launches a local browser. Takes `headless=false`, `exec_path=/path/to/chrome` and `sandbox=false`, which Chrome needs as root, e.g. in Docker. |
+| `cdp://local?user_data_dir=/profiles/acc1` | A [profile](#browser-profiles) kept in that dir. `profile=work` picks one inside it, `Default` when unset. |
+| `cdp://local?proxy=http://host:8080` | The browser's proxy, url-encoded, it may have `user:pass`. Pages without `req.Proxy` use it. |
 | `cdp+ws://127.0.0.1:9222` | A browser started with `--remote-debugging-port=9222`. |
 | `cdp+wss://host?token=...` | A hosted browser, the query is passed on as it is. |
 
