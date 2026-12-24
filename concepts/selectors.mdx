@@ -69,6 +69,18 @@ reviewCount := resp.Css("table tr:nth-child(7) td").Text()
 description := resp.Css("#product_description + *").Text()
 ```
 
+### Selector Lists
+
+To match more than one kind of element, put the selectors in one string separated by commas. Matches come back in page order. This needs v1.11.3 or later.
+
+```go spider.go
+// Every h1 and h2, in the order they appear on the page
+headings := resp.Css("h1, h2").Text()
+
+// Previous and next page links
+pages := resp.Css("li.previous a, li.next a").Attr("href")
+```
+
 ### Safe Extraction Pattern
 
 Since `.Text()` and `.Attr()` return slices, always check length before accessing:
